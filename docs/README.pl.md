@@ -1,0 +1,152 @@
+# ipab dla Windows
+
+[English](../README.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [Беларуская](README.be.md) · **Polski** · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [Português](README.pt.md) · [中文](README.zh.md)
+
+Buduje aplikacje na iOS, tweaki i narzędzia konsolowe bezpośrednio na Windowsie. Bez Maca, bez Xcode, bez maszyny wirtualnej.
+Piszesz w C, C++, Objective-C albo Objective-C++, a ipab robi z tego podpisany `.ipa` (albo `.dylib`, albo zwykłą binarkę).
+Instalujesz przez TrollStore albo przez iloader / Sideloadly / AltStore, które podpiszą go ponownie twoim Apple ID.
+
+To wersja na Windowsa projektu [ios-compiler-for-linux](https://github.com/mezyqq/ios-compiler-for-linux). Projekty działają w obu bez zmian.
+
+![okno ipab](screenshot.png)
+
+```powershell
+ipab new MyApp objc          # szablony: objc | c | cpp | dylib | tool
+ipab build MyApp             # build debug -> MyApp\build\MyApp.ipa
+ipab build MyApp --release   # -Os i dead_strip, wersja +1, kopia w releases\
+ipab watch MyApp             # przebudowuj po każdym zapisie
+ipab-gui                     # to samo, tylko z przyciskami
+```
+
+## Instalacja
+
+Potrzebujesz [MSYS2](https://www.msys2.org) i [gita](https://git-scm.com). Potem:
+
+```powershell
+git clone https://github.com/mezyqq/ios-compiler-for-windows
+cd ios-compiler-for-windows
+.\setup.cmd
+```
+
+Co robi `setup.cmd` (przy kolejnym uruchomieniu pomija to, co już zrobione):
+
+1. znajduje MSYS2 (`C:\msys64` albo `-Msys2 D:\ścieżka`) i instaluje pacmanem clang i lld z UCRT64;
+2. kompiluje twoim gcc program do podpisywania `ipasign` z `tools\ipasign.c`;
+3. pobiera tylko folder `iPhoneOS26.5.sdk` z [xybp888/iOS-SDKs](https://github.com/xybp888/iOS-SDKs)
+   (inna wersja: `.\setup.cmd -SdkVersion 18.5`) i poprawia go pod Windowsa (szczegóły niżej);
+4. dodaje folder ipab do `PATH` użytkownika, więc potem otwórz nowy terminal.
+
+Czy wszystko jest na miejscu, sprawdzisz przez `ipab doctor`.
+
+## Okno
+
+`ipab-gui` (albo dwuklik na `ipab-gui.cmd`) otwiera prostą nakładkę. Sama niczego nie kompiluje: uruchamia `ipab` i pokazuje, co wypisał. Interfejs jest na razie po rosyjsku.
+
+- Projekt otwierasz, wskazując jego `ipa.conf` albo przeciągając folder do okna. Ostatnie projekty są po lewej.
+- **F5** to build, **Ctrl+F5** release, **Shift+F5** stop. „Obserwuj” przebudowuje po każdym zapisie.
+- Błędy są czerwone, ostrzeżenia żółte. Dwuklik na błędzie otwiera plik w tej linii w VS Code (a jak go nie ma, w Notatniku).
+- Po buildzie pojawiają się przyciski: pokaż plik w Eksploratorze, zajrzyj do środka, wyślij na podłączonego iPhone'a.
+- „Nowy projekt”, „Co jest w .ipa” i „Podpisz ponownie” działają też bez otwartego projektu. Każdy `.ipa` możesz upuścić na okno, żeby go rozebrać.
+
+## Polecenia
+
+| | |
+|---|---|
+| `ipab new <folder> [objc\|c\|cpp\|dylib\|tool]` | nowy projekt z szablonu. Nazwy spoza alfabetu łacińskiego są OK: `NAME` jest transliterowane, oryginał trafia do `DISPLAY_NAME` |
+| `ipab build [folder] [flagi]` | build. Bez folderu szuka `ipa.conf` w bieżącym i wyżej, więc działa też z `src\` |
+| `  -r`, `--release` | `-Os`, dead_strip, podbija `VERSION`/`BUILD` w `ipa.conf`, kopiuje wynik (i mapę linkera) do `releases\` |
+| `  --no-bump` | release bez zmiany wersji |
+| `  --clean` | przebuduj wszystkie pliki |
+| `  --tipa` | obok `.ipa` zapisz też `.tipa` (dla TrollStore) |
+| `  -v` | wypisuj pełne komendy clanga |
+| `ipab watch [folder]` | zbuduj i przebudowuj po każdym zapisie. Jak build się wywali, czeka na poprawkę |
+| `ipab clean [folder]` | usuń `build\` |
+| `ipab vscode [folder]` | skonfiguruj VS Code: clangd z `compile_commands.json`, build pod Ctrl+Shift+B, błędy w panelu „Problemy” |
+| `ipab info <plik>` | bundle id, wersja, minimalny iOS, architektury, podpis, entitlements, uprawnienia i osadzone frameworki dowolnego `.ipa`, `.app`, `.dylib` albo Mach-O |
+| `ipab sign <.ipa> [-e ent.plist] [-b id] [-o out.ipa]` | podpisz ad-hoc cudzy `.ipa`, opcjonalnie ze zmianą bundle id i entitlements |
+| `ipab install [.ipa\|folder]` | zainstaluj na iPhonie przez USB (wymaga `ideviceinstaller`, patrz niżej) |
+| `ipab log [proces]` | log z telefonu na żywo (wymaga `libimobiledevice`) |
+| `ipab doctor` | sprawdź toolchain, SDK i opcjonalne narzędzia, i podpowiedz, jak naprawić to, czego brakuje |
+
+Zmienne środowiskowe: `IPAB_SDK` (ścieżka do SDK), `IPAB_JOBS` (ile wątków), `IPAB_VERSION` (wersja dla `--release`), `IPAB_LLVM` (folder z `clang.exe` i `ld64.lld.exe`).
+
+Dla `install` i `log`:
+
+```powershell
+C:\msys64\usr\bin\pacman -S mingw-w64-ucrt-x86_64-ideviceinstaller mingw-w64-ucrt-x86_64-libimobiledevice
+```
+
+Telefon musi być odblokowany i ufać komputerowi. Aplikacja z podpisem ad-hoc zainstaluje się bezpośrednio tylko na jailbreaku (AppSync) albo przez TrollStore. W pozostałych przypadkach — sideload z Apple ID.
+
+## Struktura projektu
+
+```
+MyApp\
+  ipa.conf            nazwa, bundle id, minimalny iOS, frameworki, flagi
+  src\                wszystkie .c .m .mm .cpp .cc .cxx, rekurencyjnie
+  res\                opcjonalnie: kopiowane do katalogu głównego .app bez zmian (obrazki, json, fonty…)
+  lib\                opcjonalnie: każdy *.a stąd jest linkowany
+  Info.plist          opcjonalnie: zamiast wygenerowanego; $(VAR) i ${VAR} są podstawiane
+  Info.extra.plist    opcjonalnie: dodatkowe klucze dołączane do wygenerowanego
+```
+
+`ipa.conf` to linie `KEY="value"`, komentarze po `#`, podstawianie `$VAR` (`$PROJ` to folder projektu).
+
+| Klucz | |
+|---|---|
+| `TYPE` | `app` (domyślnie), `dylib` albo `tool` |
+| `NAME`, `DISPLAY_NAME`, `BUNDLE_ID`, `VERSION`, `BUILD`, `MIN_IOS` | podstawy. `DISPLAY_NAME` to napis pod ikoną |
+| `FRAMEWORKS`, `LIBS` | `-framework X` i `-lX`, oddzielone spacjami |
+| `CFLAGS`, `LDFLAGS`, `DEFINES`, `INCLUDES` | dodatkowe flagi, makra `-D`, foldery z nagłówkami |
+| `PCH` | nagłówek prefiksowy dołączany do każdego pliku |
+| `ARC`, `NO_ARC` | ARC jest domyślnie włączony. `ARC="no"` go wyłącza, w `NO_ARC` są pliki budowane bez niego |
+| `ICON` | jeden PNG albo JPG, najlepiej 1024×1024. Wszystkie rozmiary ikon ipab zrobi sam |
+| `ENTITLEMENTS` | plist wszywany w podpis |
+| `EMBED` | własne `.framework` / `.dylib` do `Frameworks\`, każdy jest podpisywany |
+| `EXTRA_RES` | dodatkowe pliki albo foldery do skopiowania do `.app` |
+| `ORIENTATIONS` | `portrait` albo `landscape`; puste oznacza wszystkie |
+| `DEVICES` | `iphone`, `ipad` albo `both` |
+| `URL_SCHEMES`, `BACKGROUND_MODES` | listy oddzielone spacjami |
+| `FILE_SHARING`, `ALLOW_HTTP`, `STATUS_BAR` | `yes` — pokaż pliki aplikacji w „Plikach”, pozwól na zwykły http; `hidden` — ukryj pasek statusu |
+| `NS*`, `UI*`, `LS*`, `CFBundle*` … | dowolny klucz Info.plist prosto w `ipa.conf`, np. `NSCameraUsageDescription="Skanowanie kodów QR"` |
+| `FILTER`, `INSTALL_NAME` | dla tweaków: do których bundle id się wstrzykiwać (zapisuje `NAME.plist`), install name biblioteki |
+| `TIPA` | `yes` — zawsze rób `.tipa` |
+| `RELEASES` | gdzie trafiają release'y (domyślnie `releases\` w folderze ipab) |
+
+## Co ułatwia życie
+
+- **Szybkie przebudowy.** Pliki kompilują się równolegle na wszystkich rdzeniach, przebudowywane są tylko zmienione (i te, których nagłówki się zmieniły). Zmienisz flagi w `ipa.conf` — przebuduje się to, czego to dotyczy.
+- **Zrozumiałe błędy linkera.** Gdy linker rzuci `undefined symbol: _OBJC_CLASS_$_AVPlayer`, ipab podpowie, żeby dodać `AVFoundation` do `FRAMEWORKS`. Zna około 40 frameworków i popularne biblioteki C (`sqlite3`, `z`, `xml2`…).
+- **Sprawdzanie konfiguracji.** Literówka w bundle id, zły `MIN_IOS`, brakująca ikona czy zepsuty plist zatrzymują build z jasnym komunikatem, zamiast dać aplikację, która się nie zainstaluje.
+- **Pełny log.** Wszystko, co wypisał clang, jest w `build\build.log`, mapa linkera w `build\NAME.map`.
+- **Dowolne ścieżki.** Spacje, polskie znaki, cyrylica, nawiasy, apostrofy i `&` w ścieżkach działają.
+
+## Czemu nie sam gcc
+
+gcc na Windowsie robi tylko programy na Windowsa (PE/COFF). iPhone potrzebuje arm64 Mach-O zlinkowanego ze stubami `.tbd` z iOS SDK, a to potrafią tylko clang i `ld64.lld`. gcc i tak się przydaje: kompiluje program do podpisywania.
+
+## Co jest w środku
+
+| | |
+|---|---|
+| `ipab.ps1` / `ipab.cmd` | builder (PowerShell 5.1, jest w każdym Windowsie) |
+| `ipab-gui.ps1` / `ipab-gui.cmd` | okno (WPF, nic nie trzeba instalować) |
+| `setup.ps1` / `setup.cmd` | instalator |
+| `tools\ipasign.c` | podpis ad-hoc Mach-O z entitlements, zamiennik `ldid -S`. Zapisuje CodeDirectory (SHA-256), puste requirements, entitlements w XML i DER (DER jest wymagany od iOS 15) |
+| `runtime\availability.c` | mały zamiennik compiler-rt, żeby działało `@available` |
+
+### Poprawki SDK, które robi setup
+
+- git na Windowsie bez uprawnień do symlinków zapisuje je jako pliki tekstowe. setup zamienia je na prawdziwe kopie.
+- 28 plików `.tbd` (głównie `PrivateFrameworks`) zrobionych dumperem z `flat_namespace` przykrywa prawdziwe stuby w `UIKit.tbd` i innych, przez co lld nie znajduje symboli. setup zmienia ich nazwy na `.tbd.dump`.
+
+## Ograniczenia
+
+- Brak Swifta i SwiftUI: nie istnieje toolchain Swifta, który kompiluje na iOS z Windowsa.
+- Brak `actool` / `ibtool`: `.xcassets`, `.storyboard` i `.xib` nie są kompilowane. Interfejs robisz w kodzie, ikonę dajesz jako PNG.
+- Tryb `MANIFEST` z wersji na Linuksa nie jest obsługiwany.
+- Podpis tylko ad-hoc. Na zwykłego iPhone'a — sideload z Apple ID.
+
+## Licencja
+
+GPL-3.0, patrz [LICENSE](../LICENSE).

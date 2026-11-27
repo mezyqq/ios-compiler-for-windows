@@ -1,0 +1,9 @@
+sdks/
+cache/
+toolchains/
+releases/
+build/
+*.ipa
+*.map
+CLAUDE.md
+.claude/
