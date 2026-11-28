@@ -1,6 +1,6 @@
-﻿# ipab — собирает .ipa из исходников C / C++ / Objective-C / Objective-C++ на Windows.
+﻿# ipab — собирает .ipa из исходников C / C++ / Objective-C / Objective-C++ / Swift (и SwiftUI) на Windows.
 #
-#   ipab new <папка> [objc|c|cpp|dylib|tool]   новый проект из шаблона
+#   ipab new <папка> [objc|swift|swiftui|c|cpp|dylib|tool]   новый проект из шаблона
 #   ipab build [папка] [флаги]                  собрать (по умолчанию текущая папка)
 #        -r, --release   -Os, версия +1, копия в releases\
 #        --no-bump       релиз без увеличения версии
@@ -19,7 +19,7 @@
 #   ipab doctor                                 проверить, всё ли установлено
 #
 # Переменные окружения: IPAB_SDK (путь к SDK), IPAB_JOBS (потоки), IPAB_VERSION (версия для --release),
-# IPAB_LLVM (папка с clang.exe и ld64.lld.exe).
+# IPAB_LLVM (папка с clang.exe и ld64.lld.exe), IPAB_SWIFT (папка со swiftc.exe).
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -150,7 +150,7 @@ function Load-Project([string]$Dir) {
 		CFLAGS = ''; LDFLAGS = ''; ICON = ''; ENTITLEMENTS = ''; DISPLAY_NAME = ''; RELEASES = ''; EXTRA_RES = ''; ORIENTATIONS = ''
 		TYPE = 'app'; DEFINES = ''; INCLUDES = ''; PCH = ''; ARC = 'yes'; NO_ARC = ''; EMBED = ''; DEVICES = ''
 		URL_SCHEMES = ''; FILE_SHARING = ''; BACKGROUND_MODES = ''; STATUS_BAR = ''; ALLOW_HTTP = ''; TIPA = ''
-		FILTER = ''; INSTALL_NAME = ''
+		FILTER = ''; INSTALL_NAME = ''; SWIFTFLAGS = ''; SWIFT_BRIDGING_HEADER = ''
 	}
 	Read-Conf $confPath $C
 	$C.CONF = $confPath
@@ -193,6 +193,35 @@ function Find-Llvm([switch]$Soft) {
 	Fail 'не найдены clang.exe и ld64.lld.exe, запусти setup.cmd'
 }
 
+# Swift для Windows (swift.org): папка со swiftc.exe. Рядом в Runtimes\ лежат DLL самого компилятора,
+# их кладём в PATH, если установщик ещё не обновил PATH этого окна.
+function Find-Swift([switch]$Soft) {
+	$cands = @()
+	if ($env:IPAB_SWIFT) { $cands += $env:IPAB_SWIFT }
+	$f = Join-Path $TC 'swift-bin.txt'
+	if (Test-Path $f) { $cands += ([IO.File]::ReadAllText($f)).Trim() }
+	$c = Get-Command swiftc.exe -ErrorAction SilentlyContinue
+	if ($c) { $cands += Split-Path $c.Source }
+	foreach ($root in @((Join-Path $TC 'swift'), "$env:LOCALAPPDATA\Programs\Swift", "$env:ProgramFiles\Swift", 'C:\Library\Developer')) {
+		$tcs = @(Get-ChildItem -LiteralPath (Join-Path $root 'Toolchains') -Directory -ErrorAction SilentlyContinue |
+			Sort-Object { $v = $null; if ([version]::TryParse(($_.Name -replace '[^\d.].*$'), [ref]$v)) { $v } else { [version]'0.0' } } -Descending)
+		foreach ($t in $tcs) { $cands += Join-Path $t.FullName 'usr\bin' }
+	}
+	foreach ($d in $cands) {
+		if (-not ($d -and (Test-Path "$d\swiftc.exe"))) { continue }
+		# ...\Swift\Toolchains\<ver>\usr\bin -> ...\Swift\Runtimes\<ver>\usr\bin
+		$root = Split-Path (Split-Path (Split-Path (Split-Path $d)))
+		foreach ($rt in @(Get-ChildItem -LiteralPath (Join-Path $root 'Runtimes') -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+			$rb = Join-Path $rt.FullName 'usr\bin'
+			if ((Test-Path $rb) -and ($env:PATH -split ';') -notcontains $rb) { $env:PATH = "$rb;$env:PATH" }
+			break
+		}
+		return $d
+	}
+	if ($Soft) { return $null }
+	Fail 'не найден swiftc.exe (Swift для Windows): запусти setup.cmd -Swift или задай IPAB_SWIFT'
+}
+
 function Find-Sdk([switch]$Soft) {
 	if ($env:IPAB_SDK) {
 		if (-not (Test-Path $env:IPAB_SDK)) { if ($Soft) { return $null }; Fail "IPAB_SDK: нет $env:IPAB_SDK" }
@@ -205,6 +234,20 @@ function Find-Sdk([switch]$Soft) {
 	}
 	if (-not $best) { if ($Soft) { return $null }; Fail "не найден iOS SDK в $IPAB_HOME\sdks, запусти setup.cmd" }
 	$best
+}
+
+# SDK из git-репозитория приходит с CRLF, а swiftc не читает .swiftinterface с CRLF
+# («error extracting version from module interface»). Переводим в LF один раз на SDK.
+function Repair-SdkSwift([string]$SDK) {
+	$mark = Join-Path $SDK 'usr\lib\swift\.ipab-lf'
+	if (Test-Path -LiteralPath $mark) { return }
+	Say 'SDK: готовлю модули Swift (один раз)'
+	$n = 0
+	foreach ($f in Get-ChildItem -LiteralPath $SDK -Recurse -File -Filter '*.swiftinterface' -ErrorAction SilentlyContinue) {
+		$t = [IO.File]::ReadAllText($f.FullName)
+		if ($t.IndexOf("`r") -ge 0) { [IO.File]::WriteAllText($f.FullName, $t.Replace("`r`n", "`n"), $Utf8); $n++ }
+	}
+	[IO.File]::WriteAllText($mark, "$n`n", $Utf8)
 }
 
 function Get-Signer([switch]$Soft) {
@@ -263,6 +306,7 @@ function Invoke-Jobs([object[]]$Jobs, [int]$Max) {
 		if (-not $fin) { Start-Sleep -Milliseconds 15; continue }
 		$fin.P.WaitForExit()
 		$text = ($fin.Out.Result + $fin.Err.Result).TrimEnd()
+		if ($text -and $fin.Job.Filter) { $text = (@($text -split "`r?`n" | Where-Object { $_ -notmatch $fin.Job.Filter }) -join "`n").TrimEnd() }
 		if ($text) { Show-Output $text }
 		if ($fin.P.ExitCode -ne 0) {
 			$ok = $false
@@ -482,10 +526,9 @@ function ConvertTo-Latin([string]$s) {
 function Cmd-New([string]$Dir, [string]$Kind = 'objc') {
 	$Dir = Clean-Arg $Dir; $Kind = (Clean-Arg $Kind).ToLowerInvariant()
 	if (-not $Kind) { $Kind = 'objc' }
-	if (-not $Dir) { Fail 'укажи папку: ipab new <папка> [objc|c|cpp|dylib|tool]' }
-	if ($Kind -notin 'objc', 'c', 'cpp', 'dylib', 'tool') {
-		if ($Kind -in 'swift', 'swiftui') { Fail 'Swift в Windows-версии не поддерживается (шаблоны: objc | c | cpp | dylib | tool)' }
-		Fail "неизвестный шаблон: $Kind (objc | c | cpp | dylib | tool)"
+	if (-not $Dir) { Fail 'укажи папку: ipab new <папка> [objc|swift|swiftui|c|cpp|dylib|tool]' }
+	if ($Kind -notin 'objc', 'swift', 'swiftui', 'c', 'cpp', 'dylib', 'tool') {
+		Fail "неизвестный шаблон: $Kind (objc | swift | swiftui | c | cpp | dylib | tool)"
 	}
 	$Dir = [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).ProviderPath, $Dir))
 	if (Test-Path -LiteralPath $Dir) { Fail "$Dir уже существует" }
@@ -499,7 +542,8 @@ function Cmd-New([string]$Dir, [string]$Kind = 'objc') {
 	New-Item -ItemType Directory -Force (Join-Path $Dir 'src') | Out-Null
 
 	$type = switch ($Kind) { 'dylib' { 'dylib' } 'tool' { 'tool' } default { 'app' } }
-	$fws = switch ($Kind) { 'tool' { 'Foundation' } default { 'Foundation UIKit' } }
+	$fws = switch ($Kind) { 'tool' { 'Foundation' } 'swiftui' { 'Foundation UIKit SwiftUI' } default { 'Foundation UIKit' } }
+	$minIos = if ($Kind -eq 'swiftui') { '16.0' } else { '15.0' }
 	$conf = @"
 # Проект ipab. Формат: KEY="value", работают `$PROJ, `$NAME и другие переменные.
 TYPE="$type"                      # app | dylib | tool
@@ -507,7 +551,7 @@ NAME="$name"
 $($disp)BUNDLE_ID="com.example.$id"
 VERSION="1.0"
 BUILD="1"
-MIN_IOS="15.0"
+MIN_IOS="$minIos"
 FRAMEWORKS="$fws"
 LIBS=""                         # -lX, напр. "sqlite3 z"
 CFLAGS=""
@@ -522,6 +566,7 @@ ENTITLEMENTS=""                 # напр. app.entitlements
 #   NSCameraUsageDescription="Нужна камера, чтобы сканировать QR"   (любой ключ NS*/UI*/LS* идёт в Info.plist)
 
 "@
+	if ($Kind -like 'swift*') { $conf += "SWIFTFLAGS=`"`"                    # доп. флаги swiftc, напр. `"-strict-concurrency=complete`"`n" }
 	if ($Kind -eq 'dylib') { $conf += "FILTER=`"com.apple.springboard`"    # для твиков: в какие приложения грузить (пишется $name.plist)`n" }
 	[IO.File]::WriteAllText((Join-Path $Dir 'ipa.conf'), ($conf -replace "`r`n", "`n"), $Utf8)
 	[IO.File]::WriteAllText((Join-Path $Dir '.gitignore'), "build/`n", $Utf8)
@@ -555,6 +600,68 @@ ENTITLEMENTS=""                 # напр. app.entitlements
 int main(int argc, char *argv[]) {
 	@autoreleasepool {
 		return UIApplicationMain(argc, argv, nil, NSStringFromClass(AppDelegate.class));
+	}
+}
+'@
+		}
+		'swift' {
+			$files['AppDelegate.swift'] = @'
+import UIKit
+
+@main
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+	var window: UIWindow?
+
+	func application(_ application: UIApplication,
+	                 didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+		let vc = UIViewController()
+		vc.view.backgroundColor = .systemBackground
+		let label = UILabel()
+		label.text = "Привет из ipab (Swift)"
+		label.textAlignment = .center
+		label.frame = vc.view.bounds
+		label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+		vc.view.addSubview(label)
+
+		window = UIWindow(frame: UIScreen.main.bounds)
+		window?.rootViewController = vc
+		window?.makeKeyAndVisible()
+		return true
+	}
+}
+'@
+		}
+		'swiftui' {
+			$files['App.swift'] = @'
+import SwiftUI
+
+@main
+struct MainApp: App {
+	var body: some Scene {
+		WindowGroup {
+			ContentView()
+		}
+	}
+}
+'@
+			$files['ContentView.swift'] = @'
+import SwiftUI
+
+struct ContentView: View {
+	@State private var count = 0
+
+	var body: some View {
+		VStack(spacing: 24) {
+			Image(systemName: "swift")
+				.font(.system(size: 64))
+				.foregroundStyle(.orange)
+			Text("Привет из ipab (SwiftUI)")
+				.font(.title2.bold())
+			Button("Нажато: \(count)") { count += 1 }
+				.buttonStyle(.borderedProminent)
+				.tint(.orange)
+		}
+		.padding()
 	}
 }
 '@
@@ -767,6 +874,9 @@ function Get-InfoPlist([hashtable]$C, [string]$SdkVer, [string]$Proj) {
 	if ($C.URL_SCHEMES) { $d.CFBundleURLTypes = @([ordered]@{ CFBundleURLName = $C.BUNDLE_ID; CFBundleURLSchemes = @(Split-Words $C.URL_SCHEMES) }) }
 	if ($C.BACKGROUND_MODES) { $d.UIBackgroundModes = @(Split-Words $C.BACKGROUND_MODES) }
 
+	# SwiftUI (App/WindowGroup) работает через сцены, как в шаблоне Xcode
+	if ($C.SWIFTUI) { $d.UIApplicationSceneManifest = [ordered]@{ UIApplicationSupportsMultipleScenes = $true } }
+
 	# любой ключ Info.plist прямо в ipa.conf: NSCameraUsageDescription="...", UIRequiresPersistentWiFi="yes"
 	foreach ($k in @($C.Keys | Sort-Object)) {
 		if ($k -cnotmatch '^(NS|UI|LS|ITS|GK|MK|WK)[A-Z]\w*$|^CFBundle[A-Z]\w*$') { continue }
@@ -965,9 +1075,8 @@ function Cmd-Build([string[]]$ArgList) {
 		ForEach-Object { $_.FullName.Substring($PROJ.Length + 1) })
 	[Array]::Sort($all, [StringComparer]::Ordinal)
 	$swift = @($all | Where-Object { $_ -like '*.swift' })
-	if ($swift.Count) { Fail "Swift в Windows-версии не поддерживается: $($swift -join ', ')" }
 	$srcs = @($all | Where-Object { $_ -notlike '*.swift' })
-	if (-not $srcs.Count) { Fail "в $srcDir нет исходников (.c .m .mm .cpp .cc .cxx)" }
+	if (-not $srcs.Count -and -not $swift.Count) { Fail "в $srcDir нет исходников (.swift .c .m .mm .cpp .cc .cxx)" }
 	$hasCxx = [bool]($srcs | Where-Object { $_ -match '\.(mm|cpp|cc|cxx|c\+\+)$' })
 	$hdrs = @(Get-ChildItem -LiteralPath $srcDir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.storyboard', '.xib' })
 	if ($hdrs.Count) { Warn "storyboard/xib не компилируются (нет ibtool): $($hdrs.Name -join ', '). UI придётся делать кодом" }
@@ -1033,7 +1142,7 @@ function Cmd-Build([string[]]$ArgList) {
 	$cstamp = Join-Path $OBJ 'cflags.stamp'; $lstamp = Join-Path $OBJ 'ldflags.stamp'
 	if (-not $opt.Compdb) {
 		[void](Write-IfChanged $cstamp (($CC, $CXX) + $BASE + $cflags + @('|') + $LANG_C + @('|') + $LANG_M + @('|') + $LANG_MM + @('|') + $LANG_CXX + @('|') + $noArc -join "`n"))
-		[void](Write-IfChanged $lstamp "$TYPE $SDK $($TGT -join ' ') $LDX $($fw -join ' ') $($C.LDFLAGS) $ent $($C.BUNDLE_ID) $($C.INSTALL_NAME)`n$($srcs -join "`n")`n$($libA -join "`n")`n")
+		[void](Write-IfChanged $lstamp "$TYPE $SDK $($TGT -join ' ') $LDX $($fw -join ' ') $($C.LDFLAGS) $ent $($C.BUNDLE_ID) $($C.INSTALL_NAME)`n$($srcs -join "`n")`n$($swift -join "`n")`n$($libA -join "`n")`n")
 	}
 
 	# рантайм-заглушка (__isPlatformVersionAtLeast), собирается один раз на SDK
@@ -1045,7 +1154,69 @@ function Cmd-Build([string[]]$ArgList) {
 			Args = @('-target', 'arm64-apple-ios12.0', '-isysroot', $SDK, '-O2', '-c', $rtSrc, '-o', $RT) }
 	}
 
+	$what = switch ($TYPE) { 'dylib' { 'dylib' } 'tool' { 'утилита' } default { 'приложение' } }
+	$langs = @(); if ($swift.Count) { $langs += "Swift $($swift.Count)" }; if ($srcs.Count) { $langs += "C/ObjC $($srcs.Count)" }
+	if (-not $opt.Compdb) { Say "сборка $NAME ($what, $mode): исходников $($langs -join ', '), потоков $jobsN" }
+
+	# --- Swift: весь модуль одним вызовом swiftc (-wmo) в один .o, до C/ObjC: им нужен сгенерированный <модуль>-Swift.h
 	$objs = @(); $compdb = @()
+	$C.SWIFTUI = $false
+	if ($swift.Count) {
+		$SWB = Find-Swift
+		$SWIFTC = Join-Path $SWB 'swiftc.exe'
+		Repair-SdkSwift $SDK
+		$mv = [version]($C.MIN_IOS -replace '^(\d+)$', '$1.0')
+		if ($mv -lt [version]'12.2') { Fail "MIN_IOS=$($C.MIN_IOS): Swift-рантайм есть в iOS только с 12.2 (поставь MIN_IOS=`"15.0`")" }
+		$C.SWIFTUI = [bool]($swift | Where-Object { [IO.File]::ReadAllText((Join-Path $PROJ $_)) -match '(?m)^\s*(@\w+\s+)*import\s+SwiftUI\b' })
+		if ($C.SWIFTUI -and $mv -lt [version]'13.0') { Fail "MIN_IOS=$($C.MIN_IOS): SwiftUI есть только с iOS 13 (а App/@main — с 14)" }
+		if ($mv -lt [version]'15.0') { Warn "MIN_IOS=$($C.MIN_IOS): async/await и Task в Swift работают только с iOS 15" }
+		$mod = $NAME -replace '\W', '_'
+		if ($mod -match '^\d') { $mod = "_$mod" }
+		$SDIR = Join-Path $OBJ 'swift'
+		New-Item -ItemType Directory -Force $SDIR, (Join-Path $CACHE 'swift') | Out-Null
+		$SO = Join-Path $SDIR 'module.o'
+		$objs += $SO
+		$sargs = @('-target', "arm64-apple-ios$($C.MIN_IOS)", '-sdk', $SDK, '-module-name', $mod,
+			'-module-cache-path', "$CACHE\swift", '-runtime-compatibility-version', 'none', '-diagnostic-style', 'llvm',
+			'-wmo')
+		$sargs += if ($release) { '-O' } else { '-Onone', '-D', 'DEBUG' }
+		if ($TYPE -eq 'dylib' -or -not ($swift | Where-Object { (Split-Path $_ -Leaf) -eq 'main.swift' })) { $sargs += '-parse-as-library' }
+		foreach ($x in Split-Words $C.DEFINES) { $sargs += '-D', ($x -replace '=.*$'), '-Xcc', "-D$x" }
+		foreach ($x in $incs) { if ($x -clike '-I*') { $sargs += $x, '-Xcc', $x } }
+		foreach ($x in $fw) { if ($x -clike '-F*') { $sargs += $x } }
+		$bh = if ($C.SWIFT_BRIDGING_HEADER) { Join-Path $PROJ $C.SWIFT_BRIDGING_HEADER } else {
+			@(Get-ChildItem -LiteralPath $srcDir -Recurse -File -Filter '*-Bridging-Header.h' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })[0]
+		}
+		if ($bh) {
+			if (-not (Test-Path -LiteralPath $bh)) { Fail "нет $($C.SWIFT_BRIDGING_HEADER) (SWIFT_BRIDGING_HEADER)" }
+			$sargs += '-import-objc-header', $bh
+		}
+		if ($srcs | Where-Object { $_ -match '\.mm?$' }) { $sargs += '-emit-objc-header-path', (Join-Path $GEN "$mod-Swift.h") }
+		$sargs += Split-Words $C.SWIFTFLAGS
+		$sfiles = @($swift | ForEach-Object { Join-Path $PROJ $_ })
+		$sargs += $sfiles + @('-c', '-o', $SO)
+		if (-not $opt.Compdb) {
+			$sstamp = Join-Path $SDIR 'swiftflags.stamp'
+			[void](Write-IfChanged $sstamp (@($SWIFTC) + $sargs -join "`n"))
+			$st = Get-Mtime $SO
+			$need = $st -eq [long]::MaxValue -or (Get-Mtime $sstamp) -gt $st
+			if (-not $need) {
+				$deps = $sfiles + @(Get-ChildItem -LiteralPath $srcDir -Recurse -File -Filter '*.h' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+				foreach ($x in $deps) { if ((Get-Mtime $x) -gt $st) { $need = $true; break } }
+			}
+			if ($need) {
+				if (-not (Get-ChildItem -LiteralPath (Join-Path $CACHE 'swift') -Filter 'Swift-*' -ErrorAction SilentlyContinue)) {
+					Write-Host '  (первая сборка Swift: swiftc строит кэш модулей SDK, это 1-3 минуты, дальше секунды)' -ForegroundColor DarkGray
+				}
+				$sj = @{ Label = "SWIFT  $($swift.Count) файл(ов) -> модуль $mod"; Exe = $SWIFTC; Rsp = "$SO.rsp"; Output = $SO
+					Args = $sargs; Filter = 'Unable to locate libSwiftScan' }
+				if (-not (Invoke-Jobs @($sj) 1)) { Fail "компиляция Swift не удалась (ошибок: $script:nerr). Полный лог: $script:logPath" }
+				$script:mtimes = @{}
+			}
+		}
+		$fw += "-L$SDK\usr\lib\swift", '-Wl,-rpath,/usr/lib/swift'
+	}
+
 	foreach ($f in $srcs) {
 		$src = Join-Path $PROJ $f
 		$o = Join-Path $OBJ "$f.o"; $d = Join-Path $OBJ "$f.d"
@@ -1083,9 +1254,6 @@ function Cmd-Build([string[]]$ArgList) {
 	[void](Write-IfChanged (Join-Path $B 'compile_commands.json') $cdb)
 	if ($opt.Compdb) { return }
 
-	$what = switch ($TYPE) { 'dylib' { 'dylib' } 'tool' { 'утилита' } default { 'приложение' } }
-	$ncomp = @($jobs | Where-Object { $_.Output -ne $RT }).Count
-	Say "сборка $NAME ($what, $mode): файлов к компиляции $ncomp из $($srcs.Count), потоков $jobsN"
 	if ($jobs.Count -and -not (Invoke-Jobs $jobs $jobsN)) { Fail "компиляция не удалась (ошибок: $script:nerr). Полный лог: $script:logPath" }
 
 	# --- линковка + подпись
@@ -1110,7 +1278,7 @@ function Cmd-Build([string[]]$ArgList) {
 		if ($release) { $kind += "-Wl,-map,$(Join-Path $B "$NAME.map")" }
 		$largs = $TGT + @('-fuse-ld=lld', '-Wl,-adhoc_codesign') + $kind + $LDX + $objs + $libA + @($RT) + $fw + (Split-Words $C.LDFLAGS) + @('-o', $exe)
 		$script:undef.Clear()
-		if (-not (Invoke-Jobs @(@{ Label = "LD     $outName"; Exe = $linker; Args = $largs; Rsp = "$OBJ\link.rsp"; Output = $exe }) 1)) {
+		if (-not (Invoke-Jobs @(@{ Label = "LD     $outName"; Exe = $linker; Args = $largs; Rsp = "$OBJ\link.rsp"; Output = $exe; Filter = 'auto-linked framework not found for -framework UIUtilities' }) 1)) {
 			Show-LinkHints $C
 			Fail "линковка не удалась. Полный лог: $script:logPath"
 		}
@@ -1617,6 +1785,12 @@ function Cmd-Doctor {
 		if ($links.Count) { & $no 'в SDK остались git-симлинки (файлы-заглушки)' 'запусти setup.cmd' }
 		if (Test-Path -LiteralPath (Join-Path $SDK 'System\Library\PrivateFrameworks\UIKitCore.framework\UIKitCore.tbd')) { & $no 'не применены правки SDK (дамповые .tbd)' 'запусти setup.cmd' }
 	} else { & $no 'нет iOS SDK' 'запусти setup.cmd' }
+
+	$swb = Find-Swift -Soft
+	if ($swb) {
+		$v = if ("$(Invoke-Tool (Join-Path $swb 'swiftc.exe') @('--version') 2>$null)" -match 'Swift version \S+( \([^)]*\))?') { $Matches[0] }
+		if ($v) { & $ok "$v (Swift / SwiftUI)" } else { & $no "swiftc.exe не запускается ($swb)" 'setup.cmd -Swift поставит заново' }
+	} else { & $meh 'Swift нет: проекты .swift / SwiftUI не соберутся' 'setup.cmd -Swift (скачает ~2 ГБ со swift.org)' }
 
 	$sl = Find-Ipasl -Soft
 	if ($sl) { & $ok "ipasl ($sl)" } else { & $meh 'ipasl нет: ipab sl и установка с Apple ID не работают' 'setup.cmd соберёт его, если есть cargo; или возьми из релизов' }

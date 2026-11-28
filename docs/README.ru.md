@@ -3,7 +3,7 @@
 [English](../README.md) · **Русский** · [Українська](README.uk.md) · [Беларуская](README.be.md) · [Polski](README.pl.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [Português](README.pt.md) · [中文](README.zh.md)
 
 Собирает iOS-приложения, твики и консольные утилиты прямо в Windows. Без Mac, без Xcode, без виртуалок.
-Пишешь на C, C++, Objective-C или Objective-C++, ipab делает из этого подписанный `.ipa` (или `.dylib`, или голый бинарь).
+Пишешь на Swift (UIKit или SwiftUI), C, C++, Objective-C или Objective-C++, ipab делает из этого подписанный `.ipa` (или `.dylib`, или голый бинарь).
 Ставится через TrollStore или через iloader / Sideloadly / AltStore — они переподпишут его твоим Apple ID.
 
 Это Windows-версия [ios-compiler-for-linux](https://github.com/mezyqq/ios-compiler-for-linux), проекты между ними переносятся как есть.
@@ -11,7 +11,7 @@
 ![окно ipab](screenshot.png)
 
 ```powershell
-ipab new MyApp objc          # шаблоны: objc | c | cpp | dylib | tool
+ipab new MyApp objc          # шаблоны: objc | swift | swiftui | c | cpp | dylib | tool
 ipab build MyApp             # debug-сборка -> MyApp\build\MyApp.ipa
 ipab build MyApp --release   # -Os и dead_strip, версия +1, копия в releases\
 ipab watch MyApp             # пересобирать при каждом сохранении
@@ -163,9 +163,25 @@ gcc под Windows умеет делать только Windows-программ
 - git на Windows без прав на симлинки кладёт вместо них текстовые файлы. setup заменяет их настоящими копиями.
 - 28 файлов `.tbd` (в основном `PrivateFrameworks`), сделанных дампером с `flat_namespace`, перекрывают настоящие стабы внутри `UIKit.tbd` и других, и lld не находит символы. setup переименовывает их в `.tbd.dump`.
 
+## Swift и SwiftUI
+
+```powershell
+.\setup.cmd -Swift          # один раз: компилятор Swift со swift.org в toolchains\swift
+ipab new MyUI swiftui        # App + ContentView, MIN_IOS 16.0
+ipab new MyApp swift         # UIKit AppDelegate (Swift)
+ipab build MyUI
+```
+
+`setup.cmd -Swift` скачивает официальный установщик Swift для Windows (подписан Apple Inc., подпись проверяется), но не запускает его: достаёт два нужных MSI (компилятор и его DLL) и раскладывает их через `msiexec /a` в `toolchains\swift`, без прав администратора и без записи в систему. Уже стоящий Swift (`%LOCALAPPDATA%\Programs\Swift`, `swiftc` в `PATH` или `IPAB_SWIFT`) тоже подходит.
+
+- Все `.swift` из `src\` — один модуль: один вызов `swiftc -wmo`, один объектник, линковка lld вместе с остальным. Рантайм Swift и SwiftUI берутся из самой iOS (`/usr/lib/swift`), поэтому `.ipa` маленький. Swift — с `MIN_IOS` 12.2, SwiftUI — с 13, `@main App` — с 14.
+- Swift, C и Objective-C смешиваются в одном проекте: заголовки ObjC видны в Swift через `src\<Имя>-Bridging-Header.h` (или `SWIFT_BRIDGING_HEADER=` в `ipa.conf`), а `.m` может делать `#import "<Имя>-Swift.h"` — его генерирует ipab.
+- `SWIFTFLAGS=` в `ipa.conf` — свои флаги swiftc. Debug: `-Onone -D DEBUG`, release: `-O`.
+- Первая сборка Swift идёт 1-3 минуты (swiftc кэширует модули SDK в `cache\swift`), дальше — секунды.
+
 ## Ограничения
 
-- Нет Swift и SwiftUI: Swift-тулчейна для кросс-сборки под iOS на Windows не существует.
+- Нет пакетов Swift (SwiftPM), превью SwiftUI и файлов проекта Xcode.
 - Нет `actool` / `ibtool`: `.xcassets`, `.storyboard` и `.xib` не компилируются. Интерфейс — кодом, иконка — PNG.
 - Режима `MANIFEST` из Linux-версии нет.
 - Подпись только ad-hoc. На обычный iPhone — через сайдлоад с Apple ID.

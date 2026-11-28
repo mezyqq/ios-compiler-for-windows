@@ -1,14 +1,17 @@
 ﻿# setup.ps1 — ставит всё, что нужно ipab на Windows:
-#   clang + lld (пакеты MSYS2 UCRT64), ipasign (подпись), ipab-gui.exe, ipasl (Apple ID), iOS SDK.
+#   clang + lld (пакеты MSYS2 UCRT64), ipasign (подпись), ipab-gui.exe, ipasl (Apple ID), iOS SDK,
+#   и по желанию (-Swift) компилятор Swift со swift.org для Swift/SwiftUI.
 # gcc нужен, только если готовых ipasign.exe / ipab-gui.exe рядом нет (в релизе они уже лежат).
 # Повторный запуск безопасен: уже сделанное пропускается.
 #
-#   setup.cmd [-SdkVersion 26.5] [-Msys2 C:\msys64] [-Shortcut] [-NoSdk]
+#   setup.cmd [-SdkVersion 26.5] [-Msys2 C:\msys64] [-Shortcut] [-NoSdk] [-Swift [-SwiftVersion 6.4.3]]
 param(
 	[string]$SdkVersion = $(if ($env:SDKVER) { $env:SDKVER } else { '26.5' }),
 	[string]$Msys2 = $env:MSYS2_ROOT,
 	[switch]$Shortcut,
-	[switch]$NoSdk
+	[switch]$NoSdk,
+	[switch]$Swift,
+	[string]$SwiftVersion = '6.4.3'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -180,6 +183,144 @@ foreach ($f in $dump) {
 Write-Host "   дамповых .tbd убрано: $n"
 }
 
+# ---------------------------------------------------------------- Swift (setup.cmd -Swift)
+# Официальный установщик swift.org (WiX Burn) не запускаем, а разбираем: нужны два MSI из него —
+# компилятор (bld.noasserts) и его DLL (rtl.amd64). msiexec /a раскладывает их в toolchains\swift
+# без прав администратора и без записи в систему (обычная установка в упакованном окружении падает).
+function Copy-Slice([IO.Stream]$In, [long]$Off, [long]$Len, [string]$To) {
+	# кусок файла в отдельный файл + SHA-512 по дороге
+	$sha = [Security.Cryptography.SHA512]::Create()
+	$out = [IO.File]::Create($To)
+	try {
+		$In.Position = $Off
+		$buf = New-Object byte[] (4MB)
+		while ($Len -gt 0) {
+			$n = $In.Read($buf, 0, [int][Math]::Min($buf.Length, $Len))
+			if ($n -le 0) { Fail 'установщик Swift обрезан' }
+			$out.Write($buf, 0, $n); [void]$sha.TransformBlock($buf, 0, $n, $null, 0); $Len -= $n
+		}
+		[void]$sha.TransformFinalBlock($buf, 0, 0)
+		return ([BitConverter]::ToString($sha.Hash) -replace '-')
+	} finally { $out.Dispose(); $sha.Dispose() }
+}
+function Expand-CabFile([string]$Cab, [string]$Name, [string]$Dir, [string]$As) {
+	& "$env:SystemRoot\System32\expand.exe" "-F:$Name" $Cab $Dir | Out-Null
+	$p = Join-Path $Dir $Name
+	if ($LASTEXITCODE -or -not (Test-Path -LiteralPath $p)) { Fail "expand.exe не достал $Name из $(Split-Path $Cab -Leaf)" }
+	if ($As) { Move-Item -LiteralPath $p -Destination (Join-Path $Dir $As) -Force }
+}
+function Install-Swift {
+	$SW = Join-Path $TC 'swift'
+	$have = @(Get-ChildItem -LiteralPath (Join-Path $SW 'Toolchains') -Directory -ErrorAction SilentlyContinue |
+		Where-Object { $_.Name -like "$SwiftVersion+*" -and (Test-Path (Join-Path $_.FullName 'usr\bin\swiftc.exe')) })
+	if ($have.Count -and (Test-Path (Join-Path $SW "Runtimes\$SwiftVersion\usr\bin\swiftCore.dll"))) {
+		Write-Host "   Swift $SwiftVersion уже стоит: $($have[0].FullName)"; return
+	}
+	$C = Join-Path $H 'cache\swift'
+	New-Item -ItemType Directory -Force $C | Out-Null
+	$exe = Join-Path $C "swift-$SwiftVersion-RELEASE-windows10.exe"
+	if (-not (Test-Path -LiteralPath $exe)) {
+		$url = "https://download.swift.org/swift-$SwiftVersion-release/windows10/swift-$SwiftVersion-RELEASE/swift-$SwiftVersion-RELEASE-windows10.exe"
+		Say "Swift ${SwiftVersion}: качаю установщик swift.org (~2 ГБ)"
+		Write-Host "   $url"
+		$part = "$exe.part"
+		$curl = Join-Path $env:SystemRoot 'System32\curl.exe'
+		if (Test-Path $curl) { & $curl -fL --retry 3 -C - -o $part $url; if ($LASTEXITCODE) { Fail 'не скачался установщик Swift' } }
+		else { $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $part }
+		Move-Item -LiteralPath $part -Destination $exe -Force
+	}
+	$sig = Get-AuthenticodeSignature -LiteralPath $exe
+	if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '\bO=Apple Inc\.') {
+		Fail "подпись установщика Swift не годится ($($sig.Status), $($sig.SignerCertificate.Subject)). Удали $exe и запусти ещё раз"
+	}
+	Say "Swift ${SwiftVersion}: разбираю установщик (подпись Apple Inc. в порядке)"
+	$X = Join-Path $C 'x'
+	if (Test-Path $X) { Remove-Item -LiteralPath $X -Recurse -Force }
+	New-Item -ItemType Directory -Force $X | Out-Null
+	$fs = [IO.File]::OpenRead($exe)
+	try {
+		# контейнеры Burn — .cab подряд после exe-заглушки: первый (UX) с манифестом, дальше по AttachedIndex
+		$head = New-Object byte[] (16MB)
+		$n = $fs.Read($head, 0, $head.Length)
+		$txt = [Text.Encoding]::GetEncoding(28591).GetString($head, 0, $n)
+		$off = -1; $i = 0
+		while (($i = $txt.IndexOf("MSCF`0`0`0`0", $i, [StringComparison]::Ordinal)) -ge 0) {
+			if ($i + 26 -le $n -and $head[$i + 24] -eq 3 -and $head[$i + 25] -eq 1) { $off = $i; break }
+			$i++
+		}
+		if ($off -lt 0) { Fail 'в установщике Swift нет контейнеров (.cab)' }
+		$cabs = @(); $hdr = New-Object byte[] 26
+		$cert = $false
+		while ($off + 26 -le $fs.Length) {
+			$fs.Position = $off
+			[void]$fs.Read($hdr, 0, 26)
+			if ([Text.Encoding]::ASCII.GetString($hdr, 0, 4) -eq 'MSCF' -and $hdr[24] -eq 3 -and $hdr[25] -eq 1) {
+				$len = [long][BitConverter]::ToUInt32($hdr, 8)
+				$cabs += , @($off, $len); $off += $len; continue
+			}
+			# после UX-контейнера (до остальных) лежит подпись Authenticode: WIN_CERTIFICATE, выровненный на 8
+			if ($cert) { break }
+			$off = ($off + 7) -band [long]-8
+			$fs.Position = $off
+			[void]$fs.Read($hdr, 0, 8)
+			if (-not ($hdr[4] -eq 0 -and $hdr[5] -eq 2 -and $hdr[6] -eq 2 -and $hdr[7] -eq 0)) { break }
+			$off = ($off + [long][BitConverter]::ToUInt32($hdr, 0) + 7) -band [long]-8; $cert = $true
+		}
+		[void](Copy-Slice $fs $cabs[0][0] $cabs[0][1] (Join-Path $X 'ux.cab'))
+		Expand-CabFile (Join-Path $X 'ux.cab') '0' $X 'manifest.xml'
+		[xml]$m = [IO.File]::ReadAllText((Join-Path $X 'manifest.xml'))
+		$ver = $m.BurnManifest.Registration.Version
+		if ($ver -and $ver -ne $SwiftVersion) { Write-Host "   (версия в манифесте: $ver)" -ForegroundColor DarkYellow }
+		$want = 'bld.noasserts.msi', 'bld.noasserts.cab', 'rtl.amd64.msi', 'rtl.amd64.cab'
+		$pl = @($m.BurnManifest.Payload | Where-Object { $want -contains $_.FilePath })
+		if ($pl.Count -ne $want.Count) { Fail "в манифесте Swift нет нужных пакетов ($($want -join ', '))" }
+		foreach ($cid in @($pl | ForEach-Object { $_.Container } | Select-Object -Unique)) {
+			$ct = @($m.BurnManifest.Container | Where-Object { $_.Id -eq $cid })[0]
+			$k = [int]$ct.AttachedIndex
+			if (-not $ct -or $k -ge $cabs.Count -or $cabs[$k][1] -ne [long]$ct.FileSize) { Fail "контейнер $cid не совпал с манифестом" }
+			$cab = Join-Path $X "c$k.cab"
+			Write-Host "   $cid ($([Math]::Round($cabs[$k][1] / 1MB)) МБ)"
+			$hash = Copy-Slice $fs $cabs[$k][0] $cabs[$k][1] $cab
+			if ($ct.Hash -and $hash -ne $ct.Hash) { Fail "SHA-512 контейнера $cid не совпал с манифестом" }
+			foreach ($p in @($pl | Where-Object { $_.Container -eq $cid })) { Expand-CabFile $cab $p.SourcePath $X $p.FilePath }
+			Remove-Item -LiteralPath $cab
+		}
+	} finally { $fs.Dispose() }
+
+	Say "Swift ${SwiftVersion}: msiexec /a (раскладка без установки в систему)"
+	$A = Join-Path $SW '.admin'
+	if (Test-Path $A) { Remove-Item -LiteralPath $A -Recurse -Force }
+	foreach ($pkg in 'bld.noasserts', 'rtl.amd64') {
+		$t = Join-Path $A $pkg
+		New-Item -ItemType Directory -Force $t | Out-Null
+		$p = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -Wait -PassThru -ArgumentList @(
+			'/a', "`"$(Join-Path $X "$pkg.msi")`"", '/qn', "TARGETDIR=`"$t`"", '/l*', "`"$(Join-Path $X "$pkg.log")`"")
+		if ($p.ExitCode) { Fail "msiexec /a $pkg.msi: код $($p.ExitCode), лог $(Join-Path $X "$pkg.log")" }
+	}
+	$sc = @(Get-ChildItem -LiteralPath (Join-Path $A 'bld.noasserts') -Recurse -File -Filter 'swiftc.exe' | Where-Object { $_.DirectoryName -like '*\usr\bin' })[0]
+	$dll = @(Get-ChildItem -LiteralPath (Join-Path $A 'rtl.amd64') -Recurse -File -Filter 'swiftCore.dll')[0]
+	if (-not $sc -or -not $dll) { Fail 'после msiexec /a не нашлись swiftc.exe / swiftCore.dll' }
+	$tcDir = Split-Path (Split-Path $sc.DirectoryName)        # ...\Toolchains\<ver>+NoAsserts
+	$dstTc = Join-Path $SW "Toolchains\$(Split-Path $tcDir -Leaf)"
+	$dstRt = Join-Path $SW "Runtimes\$SwiftVersion\usr\bin"
+	foreach ($d in $dstTc, $dstRt) { if (Test-Path $d) { Remove-Item -LiteralPath $d -Recurse -Force } }
+	New-Item -ItemType Directory -Force (Split-Path $dstTc), (Split-Path $dstRt) | Out-Null
+	Move-Item -LiteralPath $tcDir -Destination $dstTc
+	Move-Item -LiteralPath $dll.DirectoryName -Destination $dstRt
+	Remove-Item -LiteralPath $A, $X -Recurse -Force
+	$env:PATH = "$dstRt;$env:PATH"
+	# swiftc пишет в stderr "Unable to locate libSwiftScan": при Stop это стало бы исключением
+	$eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+	$v = @(& (Join-Path $dstTc 'usr\bin\swiftc.exe') --version 2>&1 | ForEach-Object { "$_" }) -match 'Swift version' | Select-Object -First 1
+	$ErrorActionPreference = $eap
+	if (-not $v) { Fail "swiftc.exe из $dstTc не запускается" }
+	Write-Host "   $($v.Trim())"
+	Write-Host "   установщик оставлен в $exe (можно удалить)" -ForegroundColor DarkGray
+}
+if ($Swift) { Install-Swift }
+$SwiftBin = @(Get-ChildItem -LiteralPath (Join-Path $TC 'swift\Toolchains') -Directory -ErrorAction SilentlyContinue |
+	Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'usr\bin' } | Where-Object { Test-Path "$_\swiftc.exe" })[0]
+
 # ipab в PATH пользователя, чтобы работало из любой папки
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
 $parts = @($userPath -split ';' | Where-Object { $_ })
@@ -207,9 +348,11 @@ Write-Host @"
    clang:     $Bin
    подпись:   $Sign
    Apple ID:  $(if (Test-Path $Sl) { $Sl } else { 'нет (ipasl)' })
+   Swift:     $(if ($SwiftBin) { $SwiftBin } else { 'нет (setup.cmd -Swift, ~2 ГБ)' })
 
    Попробуй:
      ipab new F:\MyApp objc
+     ipab new F:\MyUI swiftui
      ipab build F:\MyApp
      ipab-gui
      ipab sl account add you@icloud.com

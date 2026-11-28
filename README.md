@@ -3,7 +3,7 @@
 **English** · [Русский](docs/README.ru.md) · [Українська](docs/README.uk.md) · [Беларуская](docs/README.be.md) · [Polski](docs/README.pl.md) · [Deutsch](docs/README.de.md) · [Español](docs/README.es.md) · [Français](docs/README.fr.md) · [Português](docs/README.pt.md) · [中文](docs/README.zh.md)
 
 Build iOS apps, tweaks and command line tools on Windows. No Mac, no Xcode, no VM.
-You write C, C++, Objective-C or Objective-C++, ipab turns it into a signed `.ipa` (or `.dylib`, or a bare binary).
+You write Swift (UIKit or SwiftUI), C, C++, Objective-C or Objective-C++, ipab turns it into a signed `.ipa` (or `.dylib`, or a bare binary).
 Install the result with TrollStore, or with iloader / Sideloadly / AltStore, which re-sign it with your Apple ID.
 
 This is the Windows port of [ios-compiler-for-linux](https://github.com/mezyqq/ios-compiler-for-linux). Project files are compatible between the two.
@@ -11,7 +11,7 @@ This is the Windows port of [ios-compiler-for-linux](https://github.com/mezyqq/i
 ![ipab window](docs/screenshot.png)
 
 ```powershell
-ipab new MyApp objc          # templates: objc | c | cpp | dylib | tool
+ipab new MyApp objc          # templates: objc | swift | swiftui | c | cpp | dylib | tool
 ipab build MyApp             # debug build -> MyApp\build\MyApp.ipa
 ipab build MyApp --release   # -Os + dead_strip, bumps the version, copies to releases\
 ipab watch MyApp             # rebuild every time you save a file
@@ -39,6 +39,8 @@ cd ios-compiler-for-windows
 3. downloads only the `iPhoneOS26.5.sdk` folder from [xybp888/iOS-SDKs](https://github.com/xybp888/iOS-SDKs)
    (another version: `.\setup.cmd -SdkVersion 18.5`) and fixes it up for Windows (see below);
 4. adds the ipab folder to your user `PATH`, so open a new terminal afterwards.
+
+For Swift and SwiftUI also run `.\setup.cmd -Swift` once (about 2 GB, see [Swift and SwiftUI](#swift-and-swiftui)).
 
 Check that everything is in place with `ipab doctor`.
 
@@ -148,6 +150,28 @@ MyApp\
 
 gcc on Windows only makes Windows programs (PE/COFF). An iPhone needs arm64 Mach-O linked against the `.tbd` stubs from the iOS SDK, and only clang with `ld64.lld` can do that. gcc is still used, to build the signer.
 
+## Swift and SwiftUI
+
+```powershell
+.\setup.cmd -Swift          # once: the Swift compiler from swift.org, into toolchains\swift
+ipab new MyUI swiftui        # App + ContentView, MIN_IOS 16.0
+ipab new MyApp swift         # UIKit AppDelegate in Swift
+ipab build MyUI
+```
+
+`setup.cmd -Swift` downloads the official Swift for Windows installer (signed by Apple Inc., the signature is checked), but does not run it.
+It takes out the two MSI packages that matter (the compiler and its DLLs) and unpacks them with `msiexec /a` into `toolchains\swift`:
+no admin rights, nothing registered in the system. Another version: `-SwiftVersion 6.4.3`. An already installed Swift
+(`%LOCALAPPDATA%\Programs\Swift`, `swiftc` in `PATH`, or `IPAB_SWIFT`) works too.
+
+- All `.swift` files in `src\` form one module, compiled in one `swiftc -wmo` call into one object file and linked with lld like the rest.
+  The Swift runtime and SwiftUI are taken from iOS itself (`/usr/lib/swift`), so the `.ipa` stays small. Swift needs `MIN_IOS` 12.2+, SwiftUI 13+, `@main App` 14+.
+- Swift, C and Objective-C mix in one project. Objective-C headers reach Swift through `src\<Name>-Bridging-Header.h` (or `SWIFT_BRIDGING_HEADER=` in `ipa.conf`),
+  and `.m` files can `#import "<Name>-Swift.h"`, which ipab generates.
+- `SWIFTFLAGS=` in `ipa.conf` passes extra flags to swiftc. Debug builds get `-Onone -D DEBUG`, release builds `-O`.
+- The first Swift build takes 1-3 minutes while swiftc caches the SDK modules (in `cache\swift`). After that a rebuild takes seconds.
+- Swift Package Manager packages are not fetched. Put their sources into `src\` if you need them.
+
 ## What's inside
 
 | | |
@@ -162,10 +186,11 @@ gcc on Windows only makes Windows programs (PE/COFF). An iPhone needs arm64 Mach
 
 - git on Windows without symlink rights checks out symlinks as text files. setup replaces them with real copies.
 - 28 `.tbd` files (mostly `PrivateFrameworks`) made by a class dumper with `flat_namespace` hide the real stubs inside `UIKit.tbd` and others, so lld can't find symbols. setup renames them to `.tbd.dump`.
+- The `.swiftinterface` files come out of git with CRLF line endings, which swiftc can't read. On the first Swift build ipab converts them to LF.
 
 ## Limits
 
-- No Swift or SwiftUI. There is no Swift toolchain that cross-compiles for iOS on Windows.
+- No Swift packages (SwiftPM), no SwiftUI previews and no Xcode project files.
 - No `actool` / `ibtool`: `.xcassets`, `.storyboard` and `.xib` are not compiled. Build the UI in code, give the icon as a PNG.
 - The `MANIFEST` mode of the Linux version is not supported.
 - Signing is ad-hoc only. For a normal iPhone, sideload with your Apple ID.

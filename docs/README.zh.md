@@ -3,7 +3,7 @@
 [English](../README.md) · [Русский](README.ru.md) · [Українська](README.uk.md) · [Беларуская](README.be.md) · [Polski](README.pl.md) · [Deutsch](README.de.md) · [Español](README.es.md) · [Français](README.fr.md) · [Português](README.pt.md) · **中文**
 
 直接在 Windows 上编译 iOS 应用、插件（tweak）和命令行工具。不需要 Mac，不需要 Xcode，也不需要虚拟机。
-用 C、C++、Objective-C 或 Objective-C++ 写代码，ipab 把它打包成签好名的 `.ipa`（也可以是 `.dylib` 或单独的二进制文件）。
+用 Swift（UIKit 或 SwiftUI）、C、C++、Objective-C 或 Objective-C++ 写代码，ipab 把它打包成签好名的 `.ipa`（也可以是 `.dylib` 或单独的二进制文件）。
 装到手机上可以用 TrollStore，或者用 iloader / Sideloadly / AltStore，它们会用你的 Apple ID 重新签名。
 
 这是 [ios-compiler-for-linux](https://github.com/mezyqq/ios-compiler-for-linux) 的 Windows 版本，两边的项目可以直接通用。
@@ -11,7 +11,7 @@
 ![ipab 窗口](screenshot.png)
 
 ```powershell
-ipab new MyApp objc          # 模板：objc | c | cpp | dylib | tool
+ipab new MyApp objc          # 模板：objc | swift | swiftui | c | cpp | dylib | tool
 ipab build MyApp             # 调试构建 -> MyApp\build\MyApp.ipa
 ipab build MyApp --release   # -Os + dead_strip，版本号 +1，复制到 releases\
 ipab watch MyApp             # 每次保存都重新编译
@@ -163,9 +163,25 @@ Windows 上的 gcc 只能生成 Windows 程序（PE/COFF）。iPhone 需要的�
 - 在没有符号链接权限的 Windows 上，git 会把符号链接检出成文本文件。setup 会把它们换成真正的副本。
 - 有 28 个 `.tbd` 文件（大多在 `PrivateFrameworks` 里）是用 class dumper 生成的，带有 `flat_namespace`，会遮住 `UIKit.tbd` 等文件里真正的存根，导致 lld 找不到符号。setup 会把它们改名为 `.tbd.dump`。
 
+## Swift 和 SwiftUI
+
+```powershell
+.\setup.cmd -Swift          # 只需一次：把 swift.org 的 Swift 编译器装到 toolchains\swift
+ipab new MyUI swiftui        # App + ContentView, MIN_IOS 16.0
+ipab new MyApp swift         # UIKit AppDelegate (Swift)
+ipab build MyUI
+```
+
+`setup.cmd -Swift` 会下载官方的 Windows 版 Swift 安装包（Apple Inc. 签名，会校验签名），但不运行它：只取出需要的两个 MSI（编译器和它的 DLL），用 `msiexec /a` 解到 `toolchains\swift`，不需要管理员权限，也不往系统里写东西。已经装好的 Swift（`%LOCALAPPDATA%\Programs\Swift`、`PATH` 里的 `swiftc` 或 `IPAB_SWIFT`）也能用。
+
+- `src\` 里所有 `.swift` 组成一个模块：一次 `swiftc -wmo` 调用，生成一个目标文件，和其他代码一起用 lld 链接。Swift 运行时和 SwiftUI 用的是 iOS 自带的（`/usr/lib/swift`），所以 `.ipa` 很小。Swift 需要 `MIN_IOS` 12.2+，SwiftUI 13+，`@main App` 14+。
+- Swift、C 和 Objective-C 可以混在一个项目里：Swift 通过 `src\<名称>-Bridging-Header.h`（或 `ipa.conf` 里的 `SWIFT_BRIDGING_HEADER=`）看到 ObjC 头文件，`.m` 文件可以 `#import "<名称>-Swift.h"`，这个头文件由 ipab 生成。
+- `ipa.conf` 里的 `SWIFTFLAGS=` 用来给 swiftc 传额外参数。Debug：`-Onone -D DEBUG`，release：`-O`。
+- 第一次编译 Swift 要 1-3 分钟（swiftc 把 SDK 模块缓存到 `cache\swift`），之后只要几秒。
+
 ## 限制
 
-- 不支持 Swift 和 SwiftUI：目前没有能在 Windows 上交叉编译 iOS 的 Swift 工具链。
+- 不支持 Swift 包（SwiftPM）、SwiftUI 预览和 Xcode 工程文件。
 - 没有 `actool` / `ibtool`：`.xcassets`、`.storyboard` 和 `.xib` 不会被编译。界面用代码写，图标用 PNG。
 - 不支持 Linux 版的 `MANIFEST` 模式。
 - 只有 ad-hoc 签名。普通 iPhone 请用 Apple ID 侧载。

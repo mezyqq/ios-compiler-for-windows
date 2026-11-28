@@ -535,6 +535,12 @@ $NEWDLG = @"
 			<RadioButton x:Name="T_objc" Style="{StaticResource Card}" GroupName="t" IsChecked="True">
 				<StackPanel><TextBlock Text="Приложение на Objective-C" FontWeight="SemiBold"/><TextBlock Text="UIKit, окно с кнопкой. Самый частый вариант" Foreground="{StaticResource Dim}" FontSize="12"/></StackPanel>
 			</RadioButton>
+			<RadioButton x:Name="T_swiftui" Style="{StaticResource Card}" GroupName="t">
+				<StackPanel><TextBlock Text="Приложение на SwiftUI" FontWeight="SemiBold"/><TextBlock Text="Swift, App + View, iOS 16+. Нужен Swift: setup.cmd -Swift" Foreground="{StaticResource Dim}" FontSize="12"/></StackPanel>
+			</RadioButton>
+			<RadioButton x:Name="T_swift" Style="{StaticResource Card}" GroupName="t">
+				<StackPanel><TextBlock Text="Приложение на Swift (UIKit)" FontWeight="SemiBold"/><TextBlock Text="Swift, AppDelegate и UIViewController в коде" Foreground="{StaticResource Dim}" FontSize="12"/></StackPanel>
+			</RadioButton>
 			<RadioButton x:Name="T_c" Style="{StaticResource Card}" GroupName="t">
 				<StackPanel><TextBlock Text="Приложение на C" FontWeight="SemiBold"/><TextBlock Text="UIKit через objc_msgSend, без Objective-C" Foreground="{StaticResource Dim}" FontSize="12"/></StackPanel>
 			</RadioButton>
@@ -951,7 +957,7 @@ function Pick-Folder([string]$Title, [string]$Dir = '', $Owner = $win) {
 function Show-NewDialog([switch]$NoShow) {
 	$d = New-Win $NEWDLG
 	if (-not $NoShow) { $d.Owner = $win }
-	$f = @{}; foreach ($n in 'Where', 'Browse', 'PName', 'Preview', 'Ok', 'Cancel', 'T_objc', 'T_c', 'T_cpp', 'T_dylib', 'T_tool') { $f[$n] = $d.FindName($n) }
+	$f = @{}; foreach ($n in 'Where', 'Browse', 'PName', 'Preview', 'Ok', 'Cancel', 'T_objc', 'T_swiftui', 'T_swift', 'T_c', 'T_cpp', 'T_dylib', 'T_tool') { $f[$n] = $d.FindName($n) }
 	$base = if ($script:proj) { Split-Path $script:proj } else { [Environment]::GetFolderPath('MyDocuments') }
 	$f.Where.Text = $base
 	$f.PName.Text = 'MyApp'
@@ -967,7 +973,7 @@ function Show-NewDialog([switch]$NoShow) {
 	$d.Add_ContentRendered({ $f.PName.Focus(); $f.PName.SelectAll() }.GetNewClosure())
 	if ($NoShow) { return $d }
 	if (-not $d.ShowDialog()) { return }
-	$kind = foreach ($k in 'objc', 'c', 'cpp', 'dylib', 'tool') { if ($f["T_$k"].IsChecked) { $k } }
+	$kind = foreach ($k in 'objc', 'swiftui', 'swift', 'c', 'cpp', 'dylib', 'tool') { if ($f["T_$k"].IsChecked) { $k } }
 	$full = Join-Path $f.Where.Text.Trim() $f.PName.Text.Trim()
 	Start-Ipab @('new', $full, "$kind") 'Создание проекта' { param($code) if ($code -eq 0) { Open-Project $full } }.GetNewClosure()
 }
