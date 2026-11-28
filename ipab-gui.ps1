@@ -26,6 +26,7 @@ namespace IpabGui {
 	public class RecentItem {
 		public string Name { get; set; }
 		public string Path { get; set; }
+		public string Key { get; set; }
 		public override string ToString() { return Name; }
 	}
 
@@ -35,6 +36,7 @@ namespace IpabGui {
 		public Process Proc;
 		public int Code = -1;
 		public bool Killed;
+		public bool Stdin;
 		volatile bool done;
 		public bool Done { get { return done; } }
 
@@ -44,6 +46,8 @@ namespace IpabGui {
 			psi.RedirectStandardOutput = true;
 			psi.RedirectStandardError = true;
 			psi.CreateNoWindow = true;
+			psi.RedirectStandardInput = Stdin;
+			psi.EnvironmentVariables["NO_COLOR"] = "1";
 			psi.StandardOutputEncoding = Encoding.UTF8;
 			psi.StandardErrorEncoding = Encoding.UTF8;
 			if (!String.IsNullOrEmpty(cwd)) psi.WorkingDirectory = cwd;
@@ -57,6 +61,16 @@ namespace IpabGui {
 			var t = new Thread(() => { Proc.WaitForExit(); Code = Proc.ExitCode; done = true; });
 			t.IsBackground = true;
 			t.Start();
+		}
+
+		// строка в stdin процесса (UTF-8 без BOM)
+		public void Send(string s) {
+			try {
+				if (Proc == null || Proc.HasExited || !Stdin) return;
+				var b = new UTF8Encoding(false).GetBytes((s ?? "") + "\n");
+				Proc.StandardInput.BaseStream.Write(b, 0, b.Length);
+				Proc.StandardInput.BaseStream.Flush();
+			} catch { }
 		}
 
 		public void Kill() {
@@ -341,6 +355,7 @@ $MAIN = @"
 				<Button x:Name="BtnOpen" Style="{StaticResource Btn}" Content="Открыть…" Margin="0,0,8,0" ToolTip="Выбери ipa.conf в папке проекта. Папку можно просто перетащить в окно"/>
 				<Button x:Name="BtnInspect" Style="{StaticResource Btn}" Content="Что внутри .ipa" Margin="0,0,8,0" ToolTip="bundle id, версия, подпись, entitlements любого .ipa, .dylib или бинаря"/>
 				<Button x:Name="BtnSign" Style="{StaticResource Btn}" Content="Переподписать" Margin="0,0,8,0" ToolTip="Ad-hoc переподпись чужого .ipa, можно сменить bundle id и entitlements"/>
+				<Button x:Name="BtnPhone" Style="{StaticResource Primary}" Content="iPhone (Apple ID)" Margin="0,0,8,0" ToolTip="Подписать своим Apple ID и поставить на телефон без джейлбрейка: аккаунты, твики, иконки, продление"/>
 				<Button x:Name="BtnDoctor" Style="{StaticResource Ghost}" Content="Проверка" ToolTip="ipab doctor: всё ли установлено"/>
 			</StackPanel>
 		</Grid>
@@ -582,7 +597,7 @@ function Get-Brush([string]$Hex) { $b = New-Object Windows.Media.SolidColorBrush
 
 $win = New-Win $MAIN
 $ui = @{}
-foreach ($n in 'Root', 'BtnNew', 'BtnOpen', 'BtnInspect', 'BtnSign', 'BtnDoctor', 'ProjName', 'ProjPath', 'ProjInfo', 'InfoId', 'InfoVer', 'InfoIos', 'InfoType',
+foreach ($n in 'Root', 'BtnNew', 'BtnOpen', 'BtnInspect', 'BtnSign', 'BtnPhone', 'BtnDoctor', 'ProjName', 'ProjPath', 'ProjInfo', 'InfoId', 'InfoVer', 'InfoIos', 'InfoType',
 	'BtnBuild', 'BtnRelease', 'BtnWatch', 'BtnClean', 'ChkClean', 'ChkTipa', 'ChkVerbose', 'BtnConf', 'BtnFolder', 'BtnCode', 'Recent', 'RecentEmpty',
 	'CmdLine', 'BtnStop', 'BtnCopy', 'BtnClearLog', 'Progress', 'Log', 'LogEmpty', 'ResultBar', 'ResultName', 'ResultMeta', 'BtnShow', 'BtnInfo', 'BtnInstall',
 	'Dot', 'Status', 'Env') {
@@ -610,21 +625,43 @@ function New-Icon {
 try { $win.Icon = New-Icon } catch { }
 
 # ---------------------------------------------------------------- настройки
-$script:settings = @{ recent = @(); clean = $false; tipa = $false; verbose = $false }
+$script:settings = @{ recent = @(); clean = $false; tipa = $false; verbose = $false; places = @{} }
 try {
 	if (Test-Path -LiteralPath $CONF_FILE) {
 		$j = Get-Content -LiteralPath $CONF_FILE -Raw -Encoding UTF8 | ConvertFrom-Json
 		if ($j.recent) { $script:settings.recent = @($j.recent) }
 		foreach ($k in 'tipa', 'verbose') { if ($j.$k) { $script:settings[$k] = [bool]$j.$k } }
+		if ($j.places) { foreach ($pp in $j.places.PSObject.Properties) { $script:settings.places[$pp.Name] = $pp.Value } }
 	}
 } catch { }
 function Save-Settings {
 	try {
 		New-Item -ItemType Directory -Force $CONF_DIR | Out-Null
-		$o = [ordered]@{ recent = @($script:settings.recent); tipa = [bool]$ui.ChkTipa.IsChecked; verbose = [bool]$ui.ChkVerbose.IsChecked }
+		$o = [ordered]@{ recent = @($script:settings.recent); tipa = [bool]$ui.ChkTipa.IsChecked; verbose = [bool]$ui.ChkVerbose.IsChecked; places = $script:settings.places }
 		[IO.File]::WriteAllText($CONF_FILE, (ConvertTo-Json $o -Depth 3), (New-Object Text.UTF8Encoding($false)))
 	} catch { }
 }
+# где было окно: позиция и размер, только если оно влезает в нынешние экраны
+function Save-WinPlace($w, [string]$Name) {
+	if (-not $w -or $Shot) { return }
+	$b = if ($w.WindowState -eq 'Normal') { New-Object Windows.Rect($w.Left, $w.Top, $w.Width, $w.Height) } else { $w.RestoreBounds }
+	if ($b.IsEmpty -or $b.Width -lt 200) { return }
+	$script:settings.places[$Name] = [ordered]@{ x = [int]$b.Left; y = [int]$b.Top; w = [int]$b.Width; h = [int]$b.Height; max = ($w.WindowState -eq 'Maximized') }
+}
+function Restore-WinPlace($w, [string]$Name) {
+	if ($Shot) { return }
+	$p = $script:settings.places[$Name]
+	if (-not $p -or -not $p.w) { return }
+	$vx = [Windows.SystemParameters]::VirtualScreenLeft; $vy = [Windows.SystemParameters]::VirtualScreenTop
+	$vw = [Windows.SystemParameters]::VirtualScreenWidth; $vh = [Windows.SystemParameters]::VirtualScreenHeight
+	if ($p.x -lt $vx - 50 -or $p.y -lt $vy - 10 -or $p.x + 120 -gt $vx + $vw -or $p.y + 60 -gt $vy + $vh) { return }
+	$w.WindowStartupLocation = 'Manual'
+	$w.Left = $p.x; $w.Top = $p.y
+	$w.Width = [Math]::Max($w.MinWidth, $p.w); $w.Height = [Math]::Max($w.MinHeight, $p.h)
+	if ($p.max) { $w.WindowState = 'Maximized' }
+}
+Restore-WinPlace $win 'main'
+
 $ui.ChkTipa.IsChecked = $script:settings.tipa
 $ui.ChkVerbose.IsChecked = $script:settings.verbose
 
@@ -953,7 +990,11 @@ function Show-SignDialog([string]$Ipa = '', [switch]$NoShow) {
 	Start-Ipab $a 'Переподпись'
 }
 
+# ---------------------------------------------------------------- окно iPhone (ipasl)
+. (Join-Path $PSScriptRoot 'ipab-gui-sideload.ps1')
+
 # ---------------------------------------------------------------- события
+$ui.BtnPhone.Add_Click({ Show-SideloadWindow })
 $ui.BtnBuild.Add_Click({ Start-Ipab (@('build', $script:proj) + (Get-BuildFlags)) 'Сборка' })
 $ui.BtnRelease.Add_Click({ Start-Ipab (@('build', $script:proj, '--release') + (Get-BuildFlags)) 'Релиз' })
 $ui.BtnWatch.Add_Click({ Start-Ipab (@('watch', $script:proj) + (Get-BuildFlags)) 'Слежу за файлами' })
@@ -1035,6 +1076,8 @@ $win.Add_PreviewKeyDown({
 $win.Add_Closing({
 	param($s, $e)
 	if ($script:runner) { $script:runner.Kill() }
+	if ($script:slWin -and $script:slWin.IsLoaded) { $script:slWin.Close() }
+	Save-WinPlace $win 'main'
 	Save-Settings
 })
 
@@ -1067,9 +1110,22 @@ if ($Shot) {
 	$win.Left = -4000; $win.Top = 0; $win.WindowStartupLocation = 'Manual'
 	$win.Add_ContentRendered({
 		if ($Dialog) {
-			$script:dlg = if ($Dialog -eq 'sign') { Show-SignDialog 'C:\Users\me\Downloads\SomeApp.ipa' -NoShow } else { Show-NewDialog -NoShow }
+			$script:dlg = if ($Dialog -eq 'sign') { Show-SignDialog 'C:\Users\me\Downloads\SomeApp.ipa' -NoShow }
+				elseif ($Dialog -eq 'phone') { if ($Run) { Show-SideloadWindow -NoShow } else { Show-SlDemo } }
+				else { Show-NewDialog -NoShow }
 			$script:dlg.ShowActivated = $false; $script:dlg.WindowStartupLocation = 'Manual'; $script:dlg.Left = -4000; $script:dlg.Top = 0
-			$script:dlg.Add_ContentRendered({ $script:dlg.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, [Action] { Save-Shot }) | Out-Null })
+			if ($Dialog -eq 'phone' -and $Run) {
+				# живой прогон: списки из настоящего ipasl, снимок когда всё отработало
+				$script:dlg.Add_ContentRendered({
+					Load-SlAccounts; Load-SlDevices; Load-SlAnisette
+					$script:shotWait = New-Object Windows.Threading.DispatcherTimer
+					$script:shotWait.Interval = [TimeSpan]::FromMilliseconds(300)
+					$script:shotWait.Add_Tick({ if (-not $script:slRunner -and -not $script:slQueue.Count) { $script:shotWait.Stop(); Save-Shot } })
+					$script:shotWait.Start()
+				})
+			} else {
+				$script:dlg.Add_ContentRendered({ $script:dlg.Dispatcher.BeginInvoke([Windows.Threading.DispatcherPriority]::ApplicationIdle, [Action] { Save-Shot }) | Out-Null })
+			}
 			$script:dlg.Show()
 		} elseif ($Run) {
 			$script:shotAfterRun = $true

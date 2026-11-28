@@ -20,6 +20,10 @@ ipab-gui                     # lo mismo, con botones
 
 ## Instalación
 
+Lo más rápido es bajar `ipab-1.0.0-setup.exe` de [Releases](https://github.com/mezyqq/ios-compiler-for-windows/releases). No pide permisos de administrador y al final puede lanzar setup. También hay un `ipab-1.0.0-windows-x64.zip` portátil. En los dos casos setup necesita MSYS2, porque clang sale de ahí.
+
+Desde git:
+
 Necesitas [MSYS2](https://www.msys2.org) y [git](https://git-scm.com). Después:
 
 ```powershell
@@ -47,6 +51,25 @@ Para comprobar que está todo: `ipab doctor`.
 - Los errores salen en rojo y los avisos en amarillo. Con doble clic en un error se abre el archivo en esa línea en VS Code (en el Bloc de notas si no tienes VS Code).
 - Al terminar aparecen botones para ver el archivo en el Explorador, mirar qué lleva dentro o mandarlo a un iPhone conectado.
 - «Proyecto nuevo», «Qué hay dentro del .ipa» y «Volver a firmar» funcionan sin abrir ningún proyecto. Cualquier `.ipa` que sueltes en la ventana se analiza.
+
+## iPhone: firmar con tu propio Apple ID
+
+El botón **iPhone (Apple ID)**, o `ipab sl` en la terminal, firma una IPA con un Apple ID gratuito y la instala en el teléfono por USB o Wi-Fi. Lo hace `ipasl`, una herramienta aparte en Rust que está en `sideload\`. Usa [isideload](https://github.com/nab138/isideload), la misma biblioteca que [iloader](https://github.com/nab138/iloader). Hace todo lo que hace iloader y además:
+
+- varios Apple ID, una lista de servidores anisette con ping o tu propio servidor;
+- nuevo nombre, icono y bundle id antes de firmar, una segunda copia de la misma app, tweaks desde `.dylib`, `.framework` o `.deb`;
+- revisa la IPA antes de gastar un App ID en ella: si está cifrada y si sirve para tu teléfono;
+- una lista de qué caduca y cuándo, y renovación automática diaria;
+- certificados, App IDs, archivos de emparejamiento, SideStore y LiveContainer con un solo comando, y herramientas para el dispositivo (logs, capturas, batería, archivos).
+
+```powershell
+ipab sl account add you@icloud.com   # la contraseña y el código 2FA los escribes tú
+ipab install MyApp -a you            # compilar, firmar con ese Apple ID, instalar
+ipab sl install Some.ipa --name "Game 2" --icon pic.png --clone 2
+ipab sl refresh --within 2           # volver a firmar lo que caduca en 2 días
+```
+
+Las 100 funciones están en [FEATURES.md](FEATURES.md). ipasl también funciona solo en Linux, FreeBSD y macOS. En Releases hay `.deb`, `.rpm`, paquete para Arch, `.pkg` para FreeBSD y `.pkg` para macOS.
 
 ## Comandos
 

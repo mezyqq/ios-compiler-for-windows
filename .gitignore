@@ -7,3 +7,8 @@ build/
 *.map
 CLAUDE.md
 .claude/
+sideload/target/
+/ipab-gui.exe
+/ipasign.exe
+/ipasl.exe
+dist/

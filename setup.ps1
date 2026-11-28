@@ -1,11 +1,14 @@
 ﻿# setup.ps1 — ставит всё, что нужно ipab на Windows:
-#   clang + lld (пакеты MSYS2 UCRT64), ipasign (подпись, собирается gcc), iOS SDK.
+#   clang + lld (пакеты MSYS2 UCRT64), ipasign (подпись), ipab-gui.exe, ipasl (Apple ID), iOS SDK.
+# gcc нужен, только если готовых ipasign.exe / ipab-gui.exe рядом нет (в релизе они уже лежат).
 # Повторный запуск безопасен: уже сделанное пропускается.
 #
-#   setup.cmd [-SdkVersion 26.5] [-Msys2 C:\msys64]
+#   setup.cmd [-SdkVersion 26.5] [-Msys2 C:\msys64] [-Shortcut] [-NoSdk]
 param(
 	[string]$SdkVersion = $(if ($env:SDKVER) { $env:SDKVER } else { '26.5' }),
-	[string]$Msys2 = $env:MSYS2_ROOT
+	[string]$Msys2 = $env:MSYS2_ROOT,
+	[switch]$Shortcut,
+	[switch]$NoSdk
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,12 +40,13 @@ if (-not (Test-Path "$Bin\clang.exe") -or -not (Test-Path "$Bin\ld64.lld.exe")) 
 	& "$Msys2\usr\bin\bash.exe" -lc 'pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld'
 	if ($LASTEXITCODE) { Fail 'pacman не смог поставить clang/lld' }
 }
-if (-not (Test-Path "$Bin\gcc.exe")) {
+function Need-Gcc {
+	if (Test-Path "$Bin\gcc.exe") { return }
 	Say 'gcc (pacman, MSYS2 UCRT64)'
 	& "$Msys2\usr\bin\bash.exe" -lc 'pacman -S --needed --noconfirm mingw-w64-ucrt-x86_64-gcc'
-	if ($LASTEXITCODE) { Fail 'pacman не смог поставить gcc' }
+	if ($LASTEXITCODE -or -not (Test-Path "$Bin\gcc.exe")) { Fail 'pacman не смог поставить gcc' }
 }
-foreach ($t in 'clang.exe', 'clang++.exe', 'ld64.lld.exe', 'gcc.exe') {
+foreach ($t in 'clang.exe', 'clang++.exe', 'ld64.lld.exe') {
 	if (-not (Test-Path "$Bin\$t")) { Fail "нет $Bin\$t" }
 }
 if (-not ((& "$Bin\clang.exe" -print-targets) -match 'aarch64')) { Fail 'этот clang не умеет AArch64' }
@@ -52,10 +56,46 @@ Write-Host "   $((& "$Bin\clang.exe" --version)[0])"
 # ---------------------------------------------------------------- ipasign (подпись вместо ldid)
 $Sign = Join-Path $TC 'bin\ipasign.exe'
 $SignSrc = Join-Path $H 'tools\ipasign.c'
-if (-not (Test-Path $Sign) -or (Get-Item $SignSrc).LastWriteTimeUtc -gt (Get-Item $Sign).LastWriteTimeUtc) {
+$SignPre = Join-Path $H 'ipasign.exe'   # готовый, из релиза
+if (-not (Test-Path $Sign) -and (Test-Path $SignPre)) { Copy-Item -LiteralPath $SignPre -Destination $Sign }
+if (-not (Test-Path $Sign) -or (-not (Test-Path $SignPre) -and (Test-Path $SignSrc) -and (Get-Item $SignSrc).LastWriteTimeUtc -gt (Get-Item $Sign).LastWriteTimeUtc)) {
+	Need-Gcc
 	Say 'ipasign (gcc)'
 	& "$Bin\gcc.exe" -O2 -static -o $Sign $SignSrc
 	if ($LASTEXITCODE) { Fail 'gcc не собрал tools\ipasign.c' }
+}
+
+# ---------------------------------------------------------------- ipab-gui.exe (запускалка окна с иконкой)
+$Gui = Join-Path $H 'ipab-gui.exe'
+if (-not (Test-Path $Gui) -and (Test-Path (Join-Path $H 'tools\launcher.c'))) {
+	Need-Gcc
+	Say 'ipab-gui.exe (gcc)'
+	$res = Join-Path $env:TEMP 'ipab-launcher.res'
+	Push-Location (Join-Path $H 'tools')
+	& "$Bin\windres.exe" launcher.rc -O coff -o $res
+	$rc = $LASTEXITCODE
+	Pop-Location
+	if (-not $rc) { & "$Bin\gcc.exe" -O2 -municode -mwindows -s -o $Gui (Join-Path $H 'tools\launcher.c') $res }
+	if ($rc -or $LASTEXITCODE) { Write-Host '   не вышло, окно можно открывать через ipab-gui.cmd' -ForegroundColor DarkYellow }
+	Remove-Item -LiteralPath $res -ErrorAction SilentlyContinue
+}
+
+# ---------------------------------------------------------------- ipasl (подпись своим Apple ID, установка на телефон)
+$Sl = Join-Path $TC 'bin\ipasl.exe'
+$SlSrc = Join-Path $H 'sideload\Cargo.toml'
+$SlNote = ''
+foreach ($c in (Join-Path $H 'ipasl.exe'), (Join-Path $H 'sideload\target\release\ipasl.exe')) {
+	if ((Test-Path $c) -and (-not (Test-Path $Sl) -or (Get-Item $c).LastWriteTimeUtc -gt (Get-Item $Sl).LastWriteTimeUtc)) { Copy-Item -LiteralPath $c -Destination $Sl -Force }
+}
+if (-not (Test-Path $Sl) -and (Test-Path $SlSrc)) {
+	$cargo = Get-Command cargo.exe -ErrorAction SilentlyContinue
+	if (-not $cargo -and (Test-Path "$env:USERPROFILE\.cargo\bin\cargo.exe")) { $cargo = Get-Command "$env:USERPROFILE\.cargo\bin\cargo.exe" }
+	if ($cargo) {
+		Say 'ipasl (cargo build --release, первый раз минут 5)'
+		& $cargo.Source build --release --manifest-path $SlSrc
+		if (-not $LASTEXITCODE) { Copy-Item -LiteralPath (Join-Path $H 'sideload\target\release\ipasl.exe') -Destination $Sl -Force }
+		else { $SlNote = 'ipasl не собрался: возьми ipasl.exe из релиза на GitHub и положи рядом с ipab.ps1' }
+	} else { $SlNote = 'ipasl не найден: возьми ipasl.exe из релиза на GitHub или поставь Rust (rustup.rs) и запусти setup ещё раз' }
 }
 
 # ---------------------------------------------------------------- iOS SDK
@@ -98,7 +138,7 @@ function Repair-GitSymlinks([string]$Repo, [string]$Prefix) {
 	}
 }
 
-if (-not (Test-Path $SDK)) {
+if (-not (Test-Path $SDK) -and -not $NoSdk) {
 	Say "iOS SDK $SdkVersion (xybp888/iOS-SDKs, только эта папка; это надолго)"
 	if (-not (Get-Command git -ErrorAction SilentlyContinue)) { Fail 'нужен git (https://git-scm.com)' }
 	$T = Join-Path $H 'sdks\.dl'
@@ -115,6 +155,7 @@ if (-not (Test-Path $SDK)) {
 	Remove-Item -LiteralPath $T -Recurse -Force
 }
 
+if (Test-Path $SDK) {
 Say 'правки SDK'
 # .tbd, сгенерированные дампером (flat_namespace): перекрывают настоящие стабы внутри UIKit.tbd и др.,
 # и lld не находит символы. Список для SDK 26.5; в других версиях SDK может отличаться.
@@ -137,6 +178,7 @@ foreach ($f in $dump) {
 	if (Test-Path -LiteralPath $p) { Move-Item -LiteralPath $p -Destination "$p.dump" -Force; $n++ }
 }
 Write-Host "   дамповых .tbd убрано: $n"
+}
 
 # ipab в PATH пользователя, чтобы работало из любой папки
 $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -146,15 +188,31 @@ if (-not ($parts | Where-Object { $_.TrimEnd([char]92) -ieq $H.TrimEnd([char]92)
 	$pathNote = "   $PSScriptRoot добавлен в PATH. Открой новое окно терминала, чтобы ipab заработал отовсюду`n"
 } else { $pathNote = '' }
 
+# ярлык на рабочем столе
+if ($Shortcut) {
+	$lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'ipab.lnk'
+	$ws = New-Object -ComObject WScript.Shell
+	$sc = $ws.CreateShortcut($lnk)
+	if (Test-Path $Gui) { $sc.TargetPath = $Gui; $sc.IconLocation = "$Gui,0" }
+	else { $sc.TargetPath = Join-Path $H 'ipab-gui.cmd'; $sc.IconLocation = (Join-Path $H 'assets\ipab.ico') }
+	$sc.WorkingDirectory = $H
+	$sc.Description = 'ipab: сборка iOS-приложений на Windows'
+	$sc.Save()
+	Write-Host "   ярлык: $lnk"
+}
+
 Say 'готово'
 Write-Host @"
    SDK:       $SDK
    clang:     $Bin
    подпись:   $Sign
+   Apple ID:  $(if (Test-Path $Sl) { $Sl } else { 'нет (ipasl)' })
 
    Попробуй:
      ipab new F:\MyApp objc
      ipab build F:\MyApp
      ipab-gui
+     ipab sl account add you@icloud.com
 "@
+if ($SlNote) { Write-Host "   $SlNote" -ForegroundColor DarkYellow }
 if ($pathNote) { Write-Host $pathNote -ForegroundColor Yellow }

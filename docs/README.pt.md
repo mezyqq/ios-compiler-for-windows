@@ -20,6 +20,10 @@ ipab-gui                     # a mesma coisa, com botões
 
 ## Instalação
 
+O jeito mais rápido é baixar `ipab-1.0.0-setup.exe` em [Releases](https://github.com/mezyqq/ios-compiler-for-windows/releases). Não pede direitos de administrador e no final pode rodar o setup. Também tem um `ipab-1.0.0-windows-x64.zip` portátil. Nos dois casos o setup precisa do MSYS2, porque o clang vem de lá.
+
+Pelo git:
+
 Você precisa do [MSYS2](https://www.msys2.org) e do [git](https://git-scm.com). Depois:
 
 ```powershell
@@ -47,6 +51,25 @@ Para conferir se está tudo no lugar: `ipab doctor`.
 - Erros ficam em vermelho, avisos em amarelo. Dois cliques num erro abrem o arquivo naquela linha no VS Code (no Bloco de Notas se não tiver VS Code).
 - Depois do build aparecem botões para mostrar o arquivo no Explorer, ver o que tem dentro ou mandar para um iPhone conectado.
 - "Novo projeto", "O que tem no .ipa" e "Reassinar" funcionam sem projeto aberto. Qualquer `.ipa` solto na janela é analisado.
+
+## iPhone: assinar com seu próprio Apple ID
+
+O botão **iPhone (Apple ID)**, ou `ipab sl` no terminal, assina um IPA com um Apple ID gratuito e instala no telefone por USB ou Wi-Fi. Quem faz isso é o `ipasl`, uma ferramenta separada em Rust que fica em `sideload\`. Ela usa o [isideload](https://github.com/nab138/isideload), a mesma biblioteca do [iloader](https://github.com/nab138/iloader). Faz tudo o que o iloader faz e mais:
+
+- vários Apple IDs, uma lista de servidores anisette com ping ou seu próprio servidor;
+- novo nome, ícone e bundle id antes de assinar, uma segunda cópia do mesmo app, tweaks de `.dylib`, `.framework` ou `.deb`;
+- checa o IPA antes de gastar um App ID com ele: se está criptografado e se serve para o telefone;
+- uma lista do que expira e quando, e renovação automática todo dia;
+- certificados, App IDs, arquivos de pareamento, SideStore e LiveContainer com um comando, e ferramentas para o aparelho (logs, capturas, bateria, arquivos).
+
+```powershell
+ipab sl account add you@icloud.com   # a senha e o código 2FA você mesmo digita
+ipab install MyApp -a you            # compilar, assinar com esse Apple ID, instalar
+ipab sl install Some.ipa --name "Game 2" --icon pic.png --clone 2
+ipab sl refresh --within 2           # reassinar o que expira em 2 dias
+```
+
+As 100 funções estão em [FEATURES.md](FEATURES.md). O ipasl também roda sozinho no Linux, FreeBSD e macOS. Em Releases tem `.deb`, `.rpm`, pacote para Arch, `.pkg` para FreeBSD e `.pkg` para macOS.
 
 ## Comandos
 

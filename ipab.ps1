@@ -14,6 +14,8 @@
 #   ipab sign <.ipa> [-e ent.plist] [-b id] [-o out.ipa]   переподписать чужой .ipa (ad-hoc)
 #   ipab log [процесс]                          лог с подключённого iPhone (нужен libimobiledevice)
 #   ipab install [.ipa|папка]                   поставить .ipa на iPhone (нужен ideviceinstaller)
+#        -a, --apple     подписать своим Apple ID и поставить (через ipasl, без джейлбрейка)
+#   ipab sideload|sl <команда ipasl>            Apple ID, сертификаты, патчи, SideStore: ipab sl --help
 #   ipab doctor                                 проверить, всё ли установлено
 #
 # Переменные окружения: IPAB_SDK (путь к SDK), IPAB_JOBS (потоки), IPAB_VERSION (версия для --release),
@@ -1541,7 +1543,25 @@ function Cmd-Log([string[]]$ArgList) {
 
 # install: .ipa на подключённый iPhone. Ad-hoc подпись примет только джейлбрейк с AppSync
 # или TrollStore; на обычном iPhone установка упадёт с ошибкой подписи — это нормально.
-function Cmd-Install([string]$Target = '') {
+function Find-Ipasl([switch]$Soft) {
+	$cands = @()
+	if ($env:IPAB_IPASL) { $cands += $env:IPAB_IPASL }
+	$cands += (Join-Path $TC 'bin\ipasl.exe'), (Join-Path $IPAB_HOME 'ipasl.exe'), (Join-Path $IPAB_HOME 'sideload\target\release\ipasl.exe')
+	$c = Get-Command ipasl.exe -ErrorAction SilentlyContinue
+	if ($c) { $cands += $c.Source }
+	foreach ($f in $cands) { if ($f -and (Test-Path -LiteralPath $f -PathType Leaf)) { return $f } }
+	if ($Soft) { return $null }
+	Fail 'нет ipasl.exe: запусти setup.cmd (соберёт из sideload\ при наличии cargo) или скачай из релизов'
+}
+
+function Cmd-Sideload([string[]]$A) {
+	$exe = Find-Ipasl
+	& $exe @A
+	exit $LASTEXITCODE
+}
+
+function Cmd-Install([string]$Target = '', [string]$Mode = '') {
+	if ($Target -in '-a', '--apple') { $Target, $Mode = $Mode, $Target }
 	$Target = Clean-Arg $Target
 	if (-not $Target -or (Test-Path -LiteralPath $Target -PathType Container)) {
 		$C = Load-Project $Target
@@ -1550,6 +1570,7 @@ function Cmd-Install([string]$Target = '') {
 		if (-not (Test-Path -LiteralPath $Target)) { Fail "нет $Target, сначала ipab build" }
 	}
 	if (-not (Test-Path -LiteralPath $Target -PathType Leaf)) { Fail "нет файла $Target" }
+	if ($Mode -in '-a', '--apple') { Cmd-Sideload @('install', $Target) }
 	$tool = Find-IDevice 'ideviceinstaller' 'ideviceinstaller'
 	Say "ставлю $(Split-Path $Target -Leaf) на устройство"
 	& $tool install $Target
@@ -1597,6 +1618,8 @@ function Cmd-Doctor {
 		if (Test-Path -LiteralPath (Join-Path $SDK 'System\Library\PrivateFrameworks\UIKitCore.framework\UIKitCore.tbd')) { & $no 'не применены правки SDK (дамповые .tbd)' 'запусти setup.cmd' }
 	} else { & $no 'нет iOS SDK' 'запусти setup.cmd' }
 
+	$sl = Find-Ipasl -Soft
+	if ($sl) { & $ok "ipasl ($sl)" } else { & $meh 'ipasl нет: ipab sl и установка с Apple ID не работают' 'setup.cmd соберёт его, если есть cargo; или возьми из релизов' }
 	if (Get-Command git -ErrorAction SilentlyContinue) { & $ok 'git' } else { & $meh 'git не найден: нужен только setup.cmd для скачивания SDK' 'https://git-scm.com' }
 	try {
 		$lp = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name LongPathsEnabled -ErrorAction Stop).LongPathsEnabled
@@ -1643,7 +1666,8 @@ switch ($cmd) {
 	'info' { Cmd-Info @rest }
 	'sign' { Cmd-Sign $rest }
 	'log' { Cmd-Log $rest }
-	'install' { Cmd-Install @rest }
+	{ $_ -in 'install', 'i' } { Cmd-Install @rest }
+	{ $_ -in 'sideload', 'sl' } { Cmd-Sideload $rest }
 	'doctor' { Cmd-Doctor }
 	{ $_ -in 'help', '-h', '--help', '/?' } { Show-Usage; exit 0 }
 	default {

@@ -20,6 +20,10 @@ ipab-gui                     # same thing with buttons
 
 ## Install
 
+The quickest way is `ipab-1.0.0-setup.exe` from [Releases](https://github.com/mezyqq/ios-compiler-for-windows/releases). It needs no admin rights and can run setup at the end. There is also a portable `ipab-1.0.0-windows-x64.zip`. Either way, setup needs MSYS2 for clang.
+
+From git:
+
 You need [MSYS2](https://www.msys2.org) and [git](https://git-scm.com). Then:
 
 ```powershell
@@ -47,6 +51,25 @@ Check that everything is in place with `ipab doctor`.
 - Errors are red, warnings yellow. Double-click an error and the file opens at that line in VS Code (Notepad if there's no VS Code).
 - After a build you get buttons to show the file in Explorer, look inside it, or push it to a connected iPhone.
 - "New project", "What's inside .ipa" and "Re-sign" work without opening a project. Drop any `.ipa` on the window to inspect it.
+
+## iPhone: sign with your own Apple ID
+
+The **iPhone (Apple ID)** button, or `ipab sl` in a terminal, signs an IPA with a free Apple ID and puts it on the phone over USB or Wi-Fi. This is `ipasl`, a separate Rust tool in `sideload\`, built on [isideload](https://github.com/nab138/isideload), the library behind [iloader](https://github.com/nab138/iloader). It does what iloader does, and also:
+
+- several Apple IDs, and a list of anisette servers with ping, or your own server;
+- a new name, icon and bundle id before signing, a second copy of the same app, and tweaks from `.dylib`, `.framework` or `.deb`;
+- a check that the IPA isn't encrypted and fits the phone, before an App ID gets spent on it;
+- a list of what expires and when, plus a daily auto-refresh;
+- certificates, App IDs, pairing files, SideStore and LiveContainer in one command, and device tools (logs, screenshots, battery, files).
+
+```powershell
+ipab sl account add you@icloud.com   # you type the password and the 2FA code yourself
+ipab install MyApp -a you            # build, sign with that Apple ID, install
+ipab sl install Some.ipa --name "Game 2" --icon pic.png --clone 2
+ipab sl refresh --within 2           # re-sign what expires within 2 days
+```
+
+All 100 features are listed in [docs/FEATURES.md](docs/FEATURES.md). ipasl also runs on its own on Linux, FreeBSD and macOS. The releases page has `.deb`, `.rpm`, Arch, FreeBSD `.pkg` and macOS `.pkg` builds.
 
 ## Commands
 

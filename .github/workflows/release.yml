@@ -1,0 +1,128 @@
+name: build
+
+# Every push to main builds everything (a check that it still compiles everywhere).
+# A v* tag also publishes the files to the GitHub release of that tag.
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04 }
+          - { arch: aarch64, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: sideload }
+      - run: cargo build --release --locked --manifest-path sideload/Cargo.toml
+      - run: cargo test --release --locked --manifest-path sideload/Cargo.toml
+      - name: fpm
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ruby ruby-dev build-essential rpm zstd libarchive-tools
+          sudo gem install --no-document fpm
+      - run: sh sideload/pkg/unix.sh sideload/target/release/ipasl linux ${{ matrix.arch }} dist
+      - run: ls -l dist && dpkg-deb -I dist/*.deb && rpm -qip dist/*.rpm
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-${{ matrix.arch }}, path: dist/* }
+
+  freebsd:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: '14.3'
+          usesh: true
+          prepare: pkg install -y rust
+          run: |
+            cargo build --release --locked --manifest-path sideload/Cargo.toml
+            ./sideload/target/release/ipasl --version
+            sh sideload/pkg/unix.sh sideload/target/release/ipasl freebsd x86_64 dist
+            pkg info -F dist/*.pkg
+      - uses: actions/upload-artifact@v4
+        with: { name: freebsd, path: dist/* }
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with: { targets: 'aarch64-apple-darwin,x86_64-apple-darwin' }
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: sideload }
+      - name: universal binary
+        working-directory: sideload
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create -output ipasl target/aarch64-apple-darwin/release/ipasl target/x86_64-apple-darwin/release/ipasl
+          ./ipasl --version
+      - run: sh sideload/pkg/unix.sh sideload/ipasl macos universal dist
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: dist/* }
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: sideload }
+      - run: cargo build --release --locked --manifest-path sideload/Cargo.toml
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: false
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: ipasign.exe and ipab-gui.exe
+        shell: msys2 {0}
+        run: |
+          gcc -O2 -static -o ipasign.exe tools/ipasign.c
+          cd tools
+          windres launcher.rc -O coff -o launcher.res
+          gcc -O2 -municode -mwindows -s -o ../ipab-gui.exe launcher.c launcher.res
+      - name: Inno Setup
+        shell: powershell
+        run: |
+          if (-not (Get-Command iscc.exe -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+      - name: pack
+        shell: powershell
+        run: .\tools\package.ps1 -Ipasl sideload\target\release\ipasl.exe -Ipasign ipasign.exe -Gui ipab-gui.exe -Out dist
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: dist/* }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, freebsd, macos, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "ipab $TAG" --notes-file .github/release-notes.md
+          gh release upload "$TAG" dist/* --clobber

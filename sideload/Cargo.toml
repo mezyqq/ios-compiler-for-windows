@@ -1,0 +1,50 @@
+[package]
+name = "ipasl"
+version = "1.0.0"
+edition = "2024"
+description = "Sideload iOS apps with a free Apple ID: sign, patch, install, manage certificates and App IDs"
+license = "GPL-3.0-only"
+repository = "https://github.com/mezyqq/ios-compiler-for-windows"
+readme = "README.md"
+
+[dependencies]
+isideload = { version = "0.5.2", default-features = false, features = ["install", "tokio-mt"] }
+idevice = { version = "0.1.68", default-features = false, features = ["ring", "usbmuxd", "house_arrest", "afc", "installation_proxy", "remote_pairing", "rsd", "pair", "misagent", "syslog_relay", "crashreportcopymobile", "screenshotr", "diagnostics_relay", "amfi", "springboardservices", "location_simulation"] }
+tokio = { version = "1.49", features = ["rt-multi-thread", "macros", "fs", "time", "io-std", "io-util"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+clap = { version = "4.5", features = ["derive"] }
+anyhow = "1"
+plist = "1.8"
+plist-macro = "0.1.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+zip = { version = "8.3", default-features = false, features = ["deflate"] }
+rpassword = "7"
+futures = "0.3"
+uuid = { version = "1", features = ["v4"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+walkdir = "2"
+rootcause = "0.12"
+base64 = "0.22"
+sha2 = "0.10"
+flate2 = "1"
+tar = "0.4"
+lzma-rs = "0.3"
+ruzstd = "0.8"
+clap_complete = "4.5"
+
+[target.'cfg(windows)'.dependencies]
+reqwest = { version = "0.13.2", default-features = false, features = ["json", "native-tls", "http2", "system-proxy"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[target.'cfg(not(windows))'.dependencies]
+reqwest = { version = "0.13.2", default-features = false, features = ["json", "rustls-no-provider", "http2", "system-proxy"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"

@@ -20,6 +20,10 @@ ipab-gui                     # 同样的功能，带按钮
 
 ## 安装
 
+最快的办法是从 [Releases](https://github.com/mezyqq/ios-compiler-for-windows/releases) 下载 `ipab-1.0.0-setup.exe`。不需要管理员权限，装完可以直接运行 setup。也有免安装的 `ipab-1.0.0-windows-x64.zip`。两种方式下 setup 都需要 MSYS2，clang 从那里来。
+
+用 git：
+
 需要先装好 [MSYS2](https://www.msys2.org) 和 [git](https://git-scm.com)。然后：
 
 ```powershell
@@ -47,6 +51,25 @@ cd ios-compiler-for-windows
 - 错误显示为红色，警告为黄色。双击错误会在 VS Code 里打开对应文件并跳到那一行（没装 VS Code 就用记事本）。
 - 构建完成后会出现几个按钮：在资源管理器中显示、查看包内容、安装到连接的 iPhone。
 - “新建项目”“查看 .ipa 内容”和“重新签名”不打开项目也能用。把任意 `.ipa` 拖到窗口上就能查看它的内容。
+
+## iPhone：用自己的 Apple ID 签名
+
+**iPhone (Apple ID)** 按钮，或者终端里的 `ipab sl`，用免费的 Apple ID 给 IPA 签名，并通过 USB 或 Wi-Fi 装到手机上。这部分是 `ipasl`，`sideload\` 里单独的 Rust 工具，基于 [isideload](https://github.com/nab138/isideload)（[iloader](https://github.com/nab138/iloader) 用的同一个库）。iloader 能做的它都能做，另外还有：
+
+- 多个 Apple ID；带延迟测试的 anisette 服务器列表，也可以用自己的服务器；
+- 签名前改名、换图标、改 bundle id，同一个应用装第二份，从 `.dylib`、`.framework` 或 `.deb` 注入插件；
+- 在花掉 App ID 之前检查 IPA：是否加密，是否适合这台手机；
+- 列出什么时候过期，每天自动续签；
+- 证书、App ID、配对文件，一条命令装 SideStore 和 LiveContainer，还有设备工具（日志、截图、电池、文件）。
+
+```powershell
+ipab sl account add you@icloud.com   # 密码和 2FA 验证码由你自己输入
+ipab install MyApp -a you            # 编译，用这个 Apple ID 签名，安装
+ipab sl install Some.ipa --name "Game 2" --icon pic.png --clone 2
+ipab sl refresh --within 2           # 重新签名 2 天内过期的应用
+```
+
+全部 100 个功能见 [FEATURES.md](FEATURES.md)。ipasl 也可以单独在 Linux、FreeBSD 和 macOS 上用，Releases 里有 `.deb`、`.rpm`、Arch 包、FreeBSD `.pkg` 和 macOS `.pkg`。
 
 ## 命令
 

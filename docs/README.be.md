@@ -20,6 +20,10 @@ ipab-gui                     # тое ж самае, толькі з кнопк�
 
 ## Усталёўка
 
+Найпрасцей спампаваць `ipab-1.0.0-setup.exe` з [рэлізаў](https://github.com/mezyqq/ios-compiler-for-windows/releases). Яму не патрэбныя правы адміністратара, і напрыканцы ён можа сам запусціць setup. Ёсць і партатыўны `ipab-1.0.0-windows-x64.zip`. У абодвух выпадках setup патрэбны MSYS2, адтуль бярэцца clang.
+
+Праз git:
+
 Патрэбныя [MSYS2](https://www.msys2.org) і [git](https://git-scm.com). Далей:
 
 ```powershell
@@ -47,6 +51,25 @@ cd ios-compiler-for-windows
 - Памылкі чырвоныя, папярэджанні жоўтыя. Падвойны клік па памылцы адкрывае файл на гэтым радку ў VS Code (калі яго няма — у Нататніку).
 - Пасля зборкі з'яўляюцца кнопкі: паказаць файл у правадніку, паглядзець, што ўнутры, паставіць на падключаны iPhone.
 - «Новы праект», «Што ўнутры .ipa» і «Перападпісаць» працуюць і без адкрытага праекта. Любы `.ipa` можна кінуць у акно, каб яго разабраць.
+
+## iPhone: подпіс сваім Apple ID
+
+Кнопка **iPhone (Apple ID)** або `ipab sl` у тэрмінале падпісвае IPA бясплатным Apple ID і ставіць яго на тэлефон праз USB або Wi-Fi. Гэта робіць `ipasl`, асобная ўтыліта на Rust у `sideload\`. Яна пабудавана на [isideload](https://github.com/nab138/isideload), той самай бібліятэцы, што і [iloader](https://github.com/nab138/iloader). Умее ўсё, што iloader, і яшчэ:
+
+- некалькі Apple ID; спіс anisette-сервераў з пінгам або свой сервер;
+- новыя назва, іконка і bundle id да подпісу, другая копія той самай праграмы, твікі з `.dylib`, `.framework` або `.deb`;
+- праверка IPA да таго, як на яго патрачаны App ID: ці не зашыфраваны ён і ці падыходзіць тэлефону;
+- спіс, у чаго калі сканчаецца подпіс, і аўтападаўжэнне раз на дзень;
+- сертыфікаты, App ID, pairing-файлы, SideStore і LiveContainer адной камандай, інструменты для тэлефона (логі, здымкі экрана, батарэя, файлы).
+
+```powershell
+ipab sl account add you@icloud.com   # пароль і код 2FA уводзіш сам
+ipab install MyApp -a you            # сабраць, падпісаць гэтым Apple ID, паставіць
+ipab sl install Some.ipa --name "Game 2" --icon pic.png --clone 2
+ipab sl refresh --within 2           # перападпісаць тое, што сканчаецца ў бліжэйшыя 2 дні
+```
+
+Усе 100 функцый пералічаныя ў [FEATURES.md](FEATURES.md). ipasl працуе і сам па сабе на Linux, FreeBSD і macOS. У рэлізах ёсць `.deb`, `.rpm`, пакет для Arch, `.pkg` для FreeBSD і `.pkg` для macOS.
 
 ## Каманды
 

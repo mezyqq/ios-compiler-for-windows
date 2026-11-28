@@ -20,6 +20,10 @@ ipab-gui                     # то же самое, только с кнопк�
 
 ## Установка
 
+Проще всего скачать `ipab-1.0.0-setup.exe` из [релизов](https://github.com/mezyqq/ios-compiler-for-windows/releases). Ему не нужны права админа, и в конце он может сам запустить setup. Есть и портативный `ipab-1.0.0-windows-x64.zip`. В обоих случаях setup нужен MSYS2, оттуда берётся clang.
+
+Через git:
+
 Нужны [MSYS2](https://www.msys2.org) и [git](https://git-scm.com). Дальше:
 
 ```powershell
@@ -47,6 +51,25 @@ cd ios-compiler-for-windows
 - Ошибки красные, предупреждения жёлтые. Двойной клик по ошибке открывает файл на этой строке в VS Code (если его нет — в Блокноте).
 - После сборки появляются кнопки: показать файл в проводнике, посмотреть, что внутри, поставить на подключённый iPhone.
 - «Новый проект», «Что внутри .ipa» и «Переподписать» работают и без открытого проекта. Любой `.ipa` можно бросить в окно, чтобы его разобрать.
+
+## iPhone: подпись своим Apple ID
+
+Кнопка **iPhone (Apple ID)** или `ipab sl` в терминале подписывает IPA бесплатным Apple ID и ставит его на телефон по USB или Wi-Fi. Это делает `ipasl`, отдельная утилита на Rust в `sideload\`. Она построена на [isideload](https://github.com/nab138/isideload), той же библиотеке, что и [iloader](https://github.com/nab138/iloader). Умеет всё, что iloader, и ещё:
+
+- несколько Apple ID; список anisette-серверов с пингом или свой сервер;
+- новые имя, иконка и bundle id до подписи, вторая копия того же приложения, твики из `.dylib`, `.framework` или `.deb`;
+- проверка IPA до того, как на него потрачен App ID: не зашифрован ли он и подходит ли телефону;
+- список, у чего когда кончается подпись, и автопродление раз в день;
+- сертификаты, App ID, pairing-файлы, SideStore и LiveContainer одной командой, инструменты для телефона (логи, скриншоты, батарея, файлы).
+
+```powershell
+ipab sl account add you@icloud.com   # пароль и код 2FA вводишь сам
+ipab install MyApp -a you            # собрать, подписать этим Apple ID, поставить
+ipab sl install Some.ipa --name "Game 2" --icon pic.png --clone 2
+ipab sl refresh --within 2           # переподписать то, что истекает в ближайшие 2 дня
+```
+
+Все 100 функций перечислены в [FEATURES.md](FEATURES.md). ipasl работает и сам по себе на Linux, FreeBSD и macOS. В релизах есть `.deb`, `.rpm`, пакет для Arch, `.pkg` для FreeBSD и `.pkg` для macOS.
 
 ## Команды
 
