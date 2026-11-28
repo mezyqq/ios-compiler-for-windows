@@ -44,10 +44,18 @@ Copy-Item -LiteralPath $Ipasl -Destination "$S\ipasl.exe"
 # ipasign.exe must look newer than its source, or doctor asks to rebuild it
 (Get-Item "$S\ipasign.exe").LastWriteTimeUtc = (Get-Date).ToUniversalTime()
 
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 function Zip([string]$Dir, [string]$Zip) {
 	if (Test-Path $Zip) { Remove-Item -Force $Zip }
-	[IO.Compression.ZipFile]::CreateFromDirectory($Dir, $Zip, [IO.Compression.CompressionLevel]::Optimal, $true)
+	# entries are added by hand: .NET Framework would write "\" into the names, which unzip on Linux/macOS mangles
+	$base = Split-Path -Parent $Dir
+	$z = [IO.Compression.ZipFile]::Open($Zip, [IO.Compression.ZipArchiveMode]::Create)
+	try {
+		foreach ($f in Get-ChildItem -LiteralPath $Dir -Recurse -File) {
+			$name = $f.FullName.Substring($base.Length + 1).Replace('\', '/')
+			[void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($z, $f.FullName, $name, [IO.Compression.CompressionLevel]::Optimal)
+		}
+	} finally { $z.Dispose() }
 	Write-Host "packed $Zip"
 }
 Zip $S (Join-Path $Out "ipab-$Ver-windows-x64.zip")
